@@ -84,9 +84,20 @@ The app only talks **HTTPS** (App Transport Security), so the receiver needs a T
   }
   ```
 
-Then in cellTrainer: **Settings → Platforms → Live Streaming** — enter the HTTPS address, pair
-with the code from the console, switch streaming on (the app asks for consent once per receiver)
+Then in cellTrainer: **Settings → Platforms → Live Streaming** — enter the HTTPS address (or pick
+the receiver from the list, see below), pair with the code from the console, switch streaming on (the app asks for consent once per receiver)
 and choose which data groups to send, the profile among them. The next session streams.
+
+**Found on the local network:** with `PUBLIC_URL` set to that HTTPS address, the receiver
+announces itself via Bonjour (`_ctlive._tcp`, the URL in the TXT record) and the app lists it
+under the URL field, so there is nothing to type but the code. It uses the system's own tool —
+`dns-sd` on macOS, `avahi-publish-service` on Linux with Avahi — and works only while the phone
+is on the same network. In Docker this usually does not work (no multicast into the container);
+type the URL there.
+
+```sh
+PUBLIC_URL=https://<machine>.<tailnet>.ts.net RECEIVER_NAME="Blueprint on Mac" python3 -m blueprint
+```
 
 The app appends `/v1/...` to whatever base URL you enter, so the protocol endpoints also work
 under a path prefix (`https://example.org/live`). The viewer, however, expects to sit at the root
@@ -98,6 +109,7 @@ of its host: behind a prefix, let the proxy strip it (Caddy: `handle_path /live/
 |---|---|---|
 | `STATE_DIR` | `./state` (`/data` in Docker) | Where the pairing is kept |
 | `RECEIVER_NAME` | `cellTrainer Server Blueprint` | The name the app shows for this receiver |
+| `PUBLIC_URL` | unset | The HTTPS address the app uses. If set, the receiver announces it on the local network (Bonjour) |
 | `PAIR` | unset | `1`: open a pairing window at startup, like `--pair` |
 | `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Bind address |
 | `PORT` | `8000` | Port |
@@ -124,6 +136,7 @@ of its host: behind a prefix, let the proxy strip it (Caddy: `handle_path /live/
 |---|---|
 | [`blueprint/store.py`](blueprint/store.py) | The protocol, without HTTP: `seq` handling, sessions, statistics and zones, the request feed, live-update fan-out |
 | [`blueprint/pairing.py`](blueprint/pairing.py) | The one paired app: pairing window and code, token check, state file |
+| [`blueprint/discovery.py`](blueprint/discovery.py) | Bonjour announcement through `dns-sd` / `avahi-publish-service` |
 | [`blueprint/server.py`](blueprint/server.py) | HTTP server (standard library): protocol endpoints, viewer API, server-sent events |
 | [`blueprint/web/`](blueprint/web) | The viewer: plain HTML, CSS and JavaScript, charts on `<canvas>` |
 | [`tools/simulate.py`](tools/simulate.py) | Synthetic session streamed like the app does |

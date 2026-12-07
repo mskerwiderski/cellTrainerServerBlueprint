@@ -4,6 +4,8 @@ Standard library only. Configuration through the environment:
 
     STATE_DIR      where the pairing is kept, default ./state
     RECEIVER_NAME  name the app shows for this receiver
+    PUBLIC_URL     optional https address the app uses; with it, the receiver
+                   announces itself on the local network (Bonjour)
     HOST           bind address, default 127.0.0.1
     PORT           default 8000
     LOG_DIR        optional: append every accepted request body to
@@ -23,12 +25,14 @@ import json
 import mimetypes
 import os
 import queue
+import signal
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
 from . import __version__
+from .discovery import announce
 from .pairing import Pairing
 from .store import Store
 
@@ -191,8 +195,17 @@ def main(argv: list[str] | None = None) -> int:
         pairing.open_window()
     else:
         pairing.status()          # unpaired: opens the window and prints the code
+    public_url = os.environ.get("PUBLIC_URL")
+    announcer = announce(pairing.name, port, pairing.receiver_id, public_url,
+                         log=lambda line: print(line, flush=True)) if public_url else None
+    # `kill` / `docker stop` send SIGTERM: leave through the finally below, so
+    # the announcement does not outlive the receiver.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        if announcer:
+            announcer.terminate()
     return 0

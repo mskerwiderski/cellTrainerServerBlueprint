@@ -65,6 +65,29 @@ valid for 10 minutes; after 5 wrong codes the window locks until it expires. Rec
 local network with a self-signed certificate (the planned Apple TV receiver) extend the code by a
 certificate-fingerprint part; that variant is specified together with that receiver.
 
+## Discovery (optional)
+
+On the local network a receiver may announce itself with Bonjour (DNS-SD), so the user picks it
+from a list instead of typing the URL. Typing the URL always works; discovery only fills it in.
+
+- Service type **`_ctlive._tcp`**, instance name = the receiver's display name.
+- TXT record:
+
+  | Key | Value |
+  |---|---|
+  | `v` | protocol version, `1` |
+  | `id` | `receiverId` (as in `/v1/ping`) |
+  | `url` | the receiver's **https** base URL, as the user would type it |
+
+- The app lists only announcements with `v=1` and a valid `https://` `url`, shows name and host,
+  and on selection puts `url` into the URL field. Pairing then proceeds as above.
+- The announced host and port are not used for server receivers: the base URL may be a
+  different name (a reverse proxy, `tailscale serve`) than the machine that announces it.
+- Bonjour stays within the local network. Receivers on another network (a VPS, a tailnet
+  reached from outside) are entered by URL.
+- An announcement proves nothing: any device on the network can announce any name. The code read
+  off the receiver's own console or screen is what ties the pairing to the right receiver.
+
 ## Endpoints
 
 ### `POST /v1/pair` — pairing (no `Authorization`)
