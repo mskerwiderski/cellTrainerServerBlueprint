@@ -1,0 +1,12 @@
+# Standard library only: nothing to install.
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+RUN useradd -u 1000 -m app
+WORKDIR /app
+COPY --chown=app:app blueprint /app/blueprint
+USER app
+EXPOSE 8000
+ENV HOST=0.0.0.0 PORT=8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/healthz').status==200 else 1)"
+CMD ["python", "-m", "blueprint"]

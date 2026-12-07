@@ -1,0 +1,172 @@
+"""HTTP server: the protocol endpoints (token) and the live viewer (no login).
+
+Standard library only. Configuration through the environment:
+
+    LIVE_TOKEN   the Bearer token the app sends (required)
+    HOST         bind address, default 127.0.0.1
+    PORT         default 8000
+    LOG_DIR      optional: append every accepted request body to
+                 <LOG_DIR>/<sessionId>.jsonl, to see exactly what arrived
+
+The viewer is deliberately unauthenticated (this is a demo). Whoever reaches
+it sees the streamed health data, so keep it on a private network.
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import queue
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from pathlib import Path
+
+from . import __version__
+from .store import Store
+
+MAX_BODY = 1_000_000          # bytes; larger batches get 413 and the app halves them
+KEEPALIVE_SECONDS = 15
+WEB = resources.files(__package__) / "web"
+STATIC = {"/app.css", "/app.js", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png",
+          "/icon-512.png", "/site.webmanifest", "/ui/tokens.css", "/ui/components.css", "/ui/shell.js"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    store: Store
+    log_dir: Path | None = None
+    protocol_version = "HTTP/1.1"
+    server_version = f"cellTrainerServerBlueprint/{__version__}"
+
+    def log_message(self, fmt, *args):  # the request feed is the log
+        pass
+
+    # ---- plumbing ----
+
+    def send_json(self, status: int, payload) -> None:
+        data = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_file(self, name: str) -> None:
+        path = WEB.joinpath(name.lstrip("/"))
+        data = path.read_bytes()
+        if name == "/index.html":
+            data = data.replace(b"{{version}}", __version__.encode())
+        ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        if name.endswith(".webmanifest"):
+            ctype = "application/manifest+json"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def protocol(self, method: str) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY:
+            # Answer without reading the body, then drop the connection.
+            self.close_connection = True
+            result = self.store.reject(method, self.path, 413, f"body of {length} bytes too large")
+            return self.send_json(result.status, result.payload)
+        body = self.rfile.read(length) if length else b""
+        result = self.store.handle(method, self.path, self.headers.get("Authorization"), body)
+        if self.log_dir and result.status == 200 and method == "POST" and not result.payload.get("duplicate"):
+            self.write_log(body)
+        self.send_json(result.status, result.payload)
+
+    def write_log(self, body: bytes) -> None:
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return
+        session = payload.get("sessionId") or self.path.split("/")[-2]
+        with open(self.log_dir / f"{session}.jsonl", "a") as f:
+            f.write(json.dumps({"path": self.path, **payload}) + "\n")
+
+    # ---- routes ----
+
+    def do_POST(self):
+        if "/v1/" in self.path:
+            return self.protocol("POST")
+        self.send_json(404, {"error": "not found"})
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if "/v1/" in path:
+            return self.protocol("GET")
+        if path == "/":
+            return self.send_file("/index.html")
+        if path in STATIC:
+            return self.send_file(path)
+        if path == "/healthz":
+            return self.send_json(200, {"ok": True, "version": __version__})
+        if path == "/api/sessions":
+            return self.send_json(200, {"idleSeconds": self.store.idle_seconds,
+                                        "sessions": self.store.list_sessions()})
+        if path.startswith("/api/sessions/"):
+            snapshot = self.store.snapshot(path.rsplit("/", 1)[1])
+            return self.send_json(200 if snapshot else 404, snapshot or {"error": "unknown session"})
+        if path == "/api/feed":
+            return self.send_json(200, {"feed": self.store.recent_feed()})
+        if path == "/api/stream":
+            return self.stream()
+        self.send_json(404, {"error": "not found"})
+
+    def stream(self) -> None:
+        """Server-sent events: feed, session, samples, event, removed."""
+        q = self.store.subscribe()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            self.wfile.write(b"retry: 3000\n\n")
+            self.wfile.flush()
+            while True:
+                try:
+                    event, data = q.get(timeout=KEEPALIVE_SECONDS)
+                    chunk = f"event: {event}\ndata: {json.dumps(data)}\n\n"
+                except queue.Empty:
+                    chunk = ": keepalive\n\n"
+                self.wfile.write(chunk.encode())
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass
+        finally:
+            self.store.unsubscribe(q)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True   # open event streams must not block shutdown
+
+
+def make_server(store: Store, host: str, port: int, log_dir: Path | None = None) -> Server:
+    handler = type("BoundHandler", (Handler,), {"store": store, "log_dir": log_dir})
+    return Server((host, port), handler)
+
+
+def main() -> int:
+    token = os.environ.get("LIVE_TOKEN", "")
+    if not token:
+        print("LIVE_TOKEN is not set: the token the app sends as Bearer token.", file=sys.stderr)
+        return 2
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "8000"))
+    log_dir = Path(os.environ["LOG_DIR"]) if os.environ.get("LOG_DIR") else None
+    if log_dir:
+        log_dir.mkdir(parents=True, exist_ok=True)
+    server = make_server(Store(token), host, port, log_dir)
+    print(f"cellTrainer Server Blueprint {__version__} on http://{host}:{port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0

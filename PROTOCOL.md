@@ -1,0 +1,168 @@
+# cellTrainer Live Protocol — v1
+
+How cellTrainer streams a running session to a server the user configured. A receiver can be
+built from this document alone. Reference receiver: this repository (`blueprint/`).
+
+Status: implemented in the cellTrainer app. This is a copy of `docs/live-protocol.md` in the app's
+repository, which stays authoritative.
+
+## Transport
+
+- The user enters a **base URL** and a **token** in the app. Endpoints are appended to the base
+  URL, so a receiver can live under a path prefix (`https://host/some/prefix` →
+  `https://host/some/prefix/v1/sessions`).
+- **HTTPS only** (App Transport Security). The app rejects `http://` base URLs.
+- Every request carries `Authorization: Bearer <token>`.
+- Request bodies are JSON (`Content-Type: application/json`, UTF-8). Response bodies are
+  ignored by the app except where stated.
+- The app sends **one request at a time per session** and waits for its answer before the next.
+  Requests therefore arrive in order.
+- Samples are recorded once per second and flushed every ~2 s. After a network outage the app
+  drains its buffer in requests of **at most 120 samples**. It buffers at most ~5 minutes; older
+  samples are dropped (the app counts them, see `/end`).
+
+## Sequence numbers and idempotency
+
+Every request body of a session carries `seq`, an integer that starts at `0` (session start) and
+grows by 1 per request — across all request types of that session.
+
+- A request whose `seq` the server has already seen is a **retry**: answer `2xx` and ignore it.
+- A gap (`seq` > last + 1) can only mean the server lost state; accept it and continue.
+- `POST /v1/sessions` may arrive again for the same `sessionId` (app restart after a crash
+  recovery, or after a `404`). Treat it as idempotent.
+
+## Responses the app understands
+
+| Status | App behaviour |
+|---|---|
+| `2xx` | delivered, continue |
+| `401`, `403` | stop streaming for this session, show "token rejected" |
+| `404` on a session URL | re-send `POST /v1/sessions` for this session, then retry |
+| `413` | split the batch in half and retry |
+| `429`, `5xx`, network error | keep buffering, retry with exponential backoff (max 30 s), honour `Retry-After` |
+| anything else `4xx` | drop that request, continue with the next |
+
+## Endpoints
+
+### `GET /v1/ping`
+
+Connection test from the settings screen. Must check the token. Answer `200` with
+`{"protocol": 1}`.
+
+### `POST /v1/sessions` — session start
+
+```json
+{
+  "seq": 0,
+  "sessionId": "8F1C2E7A-4B0D-4C67-9E3B-2D7F0A1B9C55",
+  "startedAt": "2026-12-07T17:30:00.000Z",
+  "timeZone": "Europe/Berlin",
+  "sport": "run",
+  "groups": ["core", "speed", "incline", "heartRate", "power", "cadence", "hrv"],
+  "workout": { "name": "5x1k", "steps": [ { "label": "WU", "duration": 600 } ] },
+  "app": { "version": "2.4", "build": "123" }
+}
+```
+
+- `sport`: `run`, `ride` or `row`.
+- `groups`: the sample groups the user enabled (see below). Lets a viewer lay out its tiles
+  before the first sample.
+- `workout`: present only when a structured workout runs. `duration` in seconds, may be absent
+  for open-ended steps.
+
+### `POST /v1/sessions/{sessionId}/samples`
+
+```json
+{
+  "seq": 17,
+  "samples": [
+    { "t": "2026-12-07T17:31:04.000Z", "elapsed": 64, "active": 64, "dist": 0.181,
+      "speed": 10.2, "elev": 0.4, "incline": 1.0, "hr": 142, "power": 251,
+      "cadence": 172, "stride": 98, "dfa": 0.92, "dfaArtifacts": 1.5 }
+  ]
+}
+```
+
+One object per recorded second, oldest first. Keys of disabled groups are never present.
+
+### `POST /v1/sessions/{sessionId}/events`
+
+```json
+{ "seq": 18, "t": "2026-12-07T17:35:00.000Z", "type": "lap", "lap": { ... } }
+```
+
+| `type` | Extra fields |
+|---|---|
+| `pause` | — |
+| `resume` | — |
+| `step` | `step`: `{ "index": 2, "label": "INT" }` — workout step started (group `workout`) |
+| `lap` | `lap`: lap summary, keys below (group `workout`) |
+
+Lap summary keys: `index` (1-based), `label`, `start`, `end` (active seconds), `startDist`,
+`endDist` (km), `avgSpeed`, `maxSpeed` (km/h), `avgHr` (bpm), `avgPower` (W), `avgCadence`,
+`kcal`, `elev` (m).
+
+### `POST /v1/sessions/{sessionId}/end`
+
+```json
+{
+  "seq": 912, "t": "2026-12-07T18:20:11.000Z",
+  "summary": { "elapsed": 3011, "active": 2950, "dist": 8.42, "elev": 12.0, "kcal": 612,
+               "avgHr": 151, "avgPower": 248, "avgSpeed": 10.3 },
+  "droppedSamples": 0
+}
+```
+
+Sent when the session stops. A receiver must also cope with sessions that never end (app
+killed, phone out of battery) — e.g. treat a session as ended after some minutes of silence.
+
+A stopped session can be continued in the app. Then a `resume` event and further samples
+follow the `/end` under the same `sessionId`; the receiver reopens the session, and a later
+`/end` closes it again.
+
+## Sample keys
+
+Units are cellTrainer's **internal** units (those of `SessionDataPoint`), not FIT units. In
+particular: cadence is **steps per minute** for running (both feet), **rpm** for riding,
+**strokes per minute** for rowing; stride is **cm per single step**.
+
+A key whose value is "not available" (the sensor is missing or has no reading yet) is omitted.
+Values that are legitimately zero (standing still, coasting) are sent as `0`.
+
+| Group | Key | Unit / meaning | Omitted when |
+|---|---|---|---|
+| `core` (always) | `t` | sample time, ISO 8601 UTC | — |
+| | `elapsed` | s since start, pauses included | — |
+| | `active` | s of active (unpaused) time | — |
+| | `dist` | km, cumulative | — |
+| `speed` | `speed` | km/h | — |
+| | `elev` | m climbed, cumulative | — |
+| `incline` | `incline` | % (not in the FIT file) | — |
+| `heartRate` | `hr` | bpm | 0 |
+| `power` | `power` | W | — |
+| `cadence` | `cadence` | see above | — |
+| | `stride` | cm per single step | 0 |
+| `energy` | `kcal` | kcal, cumulative | — |
+| | `fatKcal`, `carbKcal` | kcal, cumulative | 0 |
+| `hrv` | `dfa` | DFA α1 | 0 |
+| | `dfaArtifacts` | % artifacts in the DFA window | `dfa` omitted |
+| | `rmssd`, `sdnn` | ms | 0 |
+| | `ectopic` | `true` if an ectopic beat was detected in this second | no event |
+| `rr` | `rr` | array of RR intervals in **1/1024 s** received in this second | empty |
+| `muscleOxygen` | `smo2` | % | 0 |
+| | `o2hb`, `hhb` | µM | `smo2` omitted |
+| `coreTemp` | `coreTemp`, `skinTemp` | °C | 0 |
+| | `hsi` | heat strain index, a.u. | −1 |
+| | `coreQuality` | 0 invalid … 4 excellent | 255 |
+| `roomClimate` | `roomTemp` | °C | 0 |
+| | `humidity` | % | 0 |
+| `glucose` | `glucose` | mg/dL (lags minutes, changes ~1/min) | 0 |
+| `workout` | — | no sample keys; drives the `step` and `lap` events | — |
+
+Receivers must ignore unknown keys and unknown event types: later protocol versions add fields
+without bumping `v1`. A breaking change gets a new path prefix (`/v2/`).
+
+## Never transmitted
+
+User profile fields (name, weight, birth date, zones, thresholds), tokens and credentials of
+other integrations, AI coach output, second-sensor comparison values.

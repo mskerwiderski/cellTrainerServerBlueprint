@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "celltrainer-server-blueprint"
+version = "0.1.0"
+description = "Reference receiver and live viewer for the cellTrainer Live Protocol"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []
+authors = [{ name = "Michael Skerwiderski" }]
+
+[project.scripts]
+celltrainer-blueprint = "blueprint.server:main"
+
+[tool.setuptools]
+packages = ["blueprint"]
+
+[tool.setuptools.package-data]
+blueprint = ["web/*.html", "web/*.css", "web/*.js", "web/*.svg", "web/*.png", "web/*.webmanifest",
+             "web/ui/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
