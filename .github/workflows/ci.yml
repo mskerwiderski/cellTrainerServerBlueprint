@@ -15,9 +15,10 @@ jobs:
     name: Lint and tests
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         # The oldest supported version and the one the image runs.
-        python-version: ['3.9', '3.12']
+        python-version: ['3.10', '3.12']
     steps:
       - uses: actions/checkout@v4
 

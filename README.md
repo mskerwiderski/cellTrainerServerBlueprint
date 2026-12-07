@@ -24,7 +24,7 @@ Updates reach the browser over server-sent events; nothing polls.
 
 ## Quick start
 
-Python 3.9 or newer, no dependencies:
+Python 3.10 or newer, no dependencies:
 
 ```bash
 export LIVE_TOKEN=$(openssl rand -hex 24)
@@ -130,8 +130,8 @@ ruff check --select E9,F .
 ```
 
 The viewer's base styles (`blueprint/web/ui/`) are a copy of a shared design system; app-specific
-styles go into `blueprint/web/app.css`. CI runs ruff and pytest on Python 3.9 and 3.12, builds the image and scans for
-secrets.
+styles go into `blueprint/web/app.css`. CI runs ruff and pytest on Python 3.10 and 3.12, builds
+the image and scans for secrets.
 
 ## License
 
