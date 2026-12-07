@@ -3,16 +3,18 @@
 How cellTrainer streams a running session to a server the user configured. A receiver can be
 built from this document alone. Reference receiver: this repository (`blueprint/`).
 
-Status: implemented in the cellTrainer app. This is a copy of `docs/live-protocol.md` in the app's
-repository, which stays authoritative.
+Status: a copy of `docs/live-protocol.md` in the cellTrainer repository, which stays
+authoritative. Implemented in the app and in this receiver, including **pairing** and the
+**`profile` group** (both 2026-12-07).
 
 ## Transport
 
-- The user enters a **base URL** and a **token** in the app. Endpoints are appended to the base
-  URL, so a receiver can live under a path prefix (`https://host/some/prefix` →
-  `https://host/some/prefix/v1/sessions`).
+- The user enters the receiver's **base URL** in the app and **pairs** with it (see
+  [Pairing](#pairing)). Endpoints are appended to the base URL, so a receiver can live under a
+  path prefix (`https://host/some/prefix` → `https://host/some/prefix/v1/sessions`).
 - **HTTPS only** (App Transport Security). The app rejects `http://` base URLs.
-- Every request carries `Authorization: Bearer <token>`.
+- Every request except `POST /v1/pair` carries `Authorization: Bearer <token>`, with the token
+  the receiver handed out at pairing.
 - Request bodies are JSON (`Content-Type: application/json`, UTF-8). Response bodies are
   ignored by the app except where stated.
 - The app sends **one request at a time per session** and waits for its answer before the next.
@@ -36,18 +38,64 @@ grows by 1 per request — across all request types of that session.
 | Status | App behaviour |
 |---|---|
 | `2xx` | delivered, continue |
-| `401`, `403` | stop streaming for this session, show "token rejected" |
+| `401`, `403` | not paired (any more): stop streaming for this session, show "pair again" |
 | `404` on a session URL | re-send `POST /v1/sessions` for this session, then retry |
 | `413` | split the batch in half and retry |
 | `429`, `5xx`, network error | keep buffering, retry with exponential backoff (max 30 s), honour `Retry-After` |
 | anything else `4xx` | drop that request, continue with the next |
 
+## Pairing
+
+Exactly **one** app instance may send to a receiver. A static token cannot guarantee that (it can
+be typed into any number of devices), so the receiver hands out its token only through pairing,
+and only to one device at a time.
+
+1. The receiver's operator opens a **pairing window**. The receiver shows a one-time **code** only
+   where the operator is: its console, its own screen. Never on an unauthenticated web page and
+   never in a response. An unpaired receiver keeps a window open.
+2. The user enters the code in the app (`K7QD-9M2X`; case, dashes and spaces don't matter, `O`
+   counts as `0`, `I` and `L` as `1`). The app sends it to `POST /v1/pair`.
+3. The receiver answers with a fresh random token, closes the window and from then on accepts only
+   that token. It stores only a hash of it.
+4. A new pairing **replaces** the old one. The previously paired app gets `401` and asks the user
+   to pair again. Unpairing works from either side (`DELETE /v1/pair` from the app).
+
+The code: 8 characters of Crockford base32 (`0-9`, `A-Z` without `I L O U`), 40 bits, used once,
+valid for 10 minutes; after 5 wrong codes the window locks until it expires. Receivers on the
+local network with a self-signed certificate (the planned Apple TV receiver) extend the code by a
+certificate-fingerprint part; that variant is specified together with that receiver.
+
 ## Endpoints
+
+### `POST /v1/pair` — pairing (no `Authorization`)
+
+```json
+{ "code": "K7QD9M2X", "deviceId": "3E0C…", "deviceName": "Michael's iPhone",
+  "app": { "version": "2.4", "build": "130" } }
+```
+
+`deviceId` identifies the app instance (one per device and user profile); `deviceName` is what the
+receiver shows.
+
+| Status | Meaning |
+|---|---|
+| `200` | paired: `{"token": "…", "receiverId": "<uuid>", "receiverName": "…", "protocol": 1}` |
+| `400` | `code` or `deviceId` missing |
+| `401` | wrong or expired code |
+| `403` | no pairing window open |
+| `429` | window locked after too many wrong codes |
+
+The app keeps `token` and `receiverId` and sends the token as `Authorization: Bearer <token>`.
+
+### `DELETE /v1/pair` — unpair
+
+With the token. The receiver forgets the pairing (and, being unpaired, opens a new window).
 
 ### `GET /v1/ping`
 
 Connection test from the settings screen. Must check the token. Answer `200` with
-`{"protocol": 1}`.
+`{"protocol": 1, "receiverId": "<uuid>", "receiverName": "…"}`. The app checks that
+`receiverId` is the one it paired with.
 
 ### `POST /v1/sessions` — session start
 
@@ -60,7 +108,8 @@ Connection test from the settings screen. Must check the token. Answer `200` wit
   "sport": "run",
   "groups": ["core", "speed", "incline", "heartRate", "power", "cadence", "hrv"],
   "workout": { "name": "5x1k", "steps": [ { "label": "WU", "duration": 600 } ] },
-  "app": { "version": "2.4", "build": "123" }
+  "app": { "version": "2.4", "build": "123" },
+  "profile": { "username": "michael", "weight": 74.5, "maxHr": 186, "zones": { ... } }
 }
 ```
 
@@ -69,6 +118,8 @@ Connection test from the settings screen. Must check the token. Answer `200` wit
   before the first sample.
 - `workout`: present only when a structured workout runs. `duration` in seconds, may be absent
   for open-ended steps.
+- `profile`: present only when the group `profile` is enabled; see [Profile](#profile). Sent with
+  every session start, including a re-announce after `404`.
 
 ### `POST /v1/sessions/{sessionId}/samples`
 
@@ -158,11 +209,47 @@ Values that are legitimately zero (standing still, coasting) are sent as `0`.
 | | `humidity` | % | 0 |
 | `glucose` | `glucose` | mg/dL (lags minutes, changes ~1/min) | 0 |
 | `workout` | — | no sample keys; drives the `step` and `lap` events | — |
+| `profile` | — | no sample keys; adds `profile` to the session start | — |
 
 Receivers must ignore unknown keys and unknown event types: later protocol versions add fields
 without bumping `v1`. A breaking change gets a new path prefix (`/v2/`).
 
+## Profile
+
+The athlete profile as the app has it, sent once per session start (group `profile`). Every key
+is optional: a value the user never set is omitted.
+
+| Key | Unit / meaning |
+|---|---|
+| `username` | the app's user profile name |
+| `firstName`, `lastName` | text |
+| `sex` | `male`, `female`, `diverse` |
+| `birthDate` | `YYYY-MM-DD` |
+| `weight` | kg |
+| `height` | cm |
+| `maxHr`, `restingHr` | bpm |
+| `maxHrSource`, `restingHrSource` | `manual`, `intervals.icu`, `garmin`, `default` (estimated) |
+| `source` | where the profile was imported from: `manual`, `intervals.icu`, `garmin` |
+| `zones` | see below |
+
+`zones` holds one entry per zone family. Each family has **six bounds, which make seven zones**:
+`bounds[0]` is the upper limit of Z1, `bounds[5]` the upper limit of Z6, Z7 is everything above.
+A value equal to a bound belongs to the lower zone. Bounds are absolute values in the unit of the
+matching sample key, so a receiver compares samples with them directly.
+
+| Family | Shape | Unit |
+|---|---|---|
+| `hr` | per sport: `{"run": {...}, "ride": {...}, "row": {...}}`, each `{"lthr": 168, "scheme": "icu7", "bounds": [6]}` | bpm |
+| `pace` | `{"threshold": 12.0, "bounds": [6]}` — threshold pace and zones of runs | km/h (compare with `speed`) |
+| `power` | `{"threshold": 250, "bounds": [6]}` — FTP and zones | W |
+| `split` | `{"threshold": 120, "bounds": [6]}` — threshold split and zones of rows | s per 500 m |
+
+- `split` is the one family where **lower is harder**: its bounds are in descending order (Z1 is
+  the slowest split). Convert with `speed = 1800 / split` to compare with `speed`.
+- `scheme` names the labels of the seven HR zones: `icu7` = Z1…Z7, `garmin5` = below Z1,
+  Z1…Z5, above max.
+
 ## Never transmitted
 
-User profile fields (name, weight, birth date, zones, thresholds), tokens and credentials of
-other integrations, AI coach output, second-sensor comparison values.
+Tokens and credentials of other integrations, AI coach output, second-sensor comparison values,
+and app settings that are not athlete data.

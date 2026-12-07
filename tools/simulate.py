@@ -5,12 +5,16 @@ For trying the viewer without a treadmill, and as a client-side example of
 the protocol: one request at a time, `seq` across all requests, the same
 `seq` and body on a retry, re-announce after 404, halve the batch on 413.
 
-    python3 tools/simulate.py --url http://127.0.0.1:8000 --token SECRET
-    python3 tools/simulate.py ... --speedup 10       # ten simulated seconds per second
-    python3 tools/simulate.py ... --minutes 5 --no-workout
+    python3 tools/simulate.py --url http://127.0.0.1:8000 --code K7QD-9M2X
+    python3 tools/simulate.py --url ... --token TOKEN  # already paired (printed by --code)
+    python3 tools/simulate.py ... --speedup 10        # ten simulated seconds per second
+    python3 tools/simulate.py ... --minutes 5 --no-workout --no-profile
+
+Pairing with --code makes the simulator the one paired app: a cellTrainer
+app paired before has to pair again afterwards.
 
 Standard library only. The data are synthetic (an interval run with heart
-rate following the load); they belong to nobody.
+rate following the load, and a made-up profile); they belong to nobody.
 """
 from __future__ import annotations
 
@@ -28,8 +32,18 @@ from datetime import datetime, timedelta, timezone
 STEPS = [("Warm-up", 300, 9.0), ("Interval", 180, 13.5), ("Recovery", 120, 8.5),
          ("Interval", 180, 13.5), ("Recovery", 120, 8.5), ("Interval", 180, 13.5),
          ("Recovery", 120, 8.5), ("Cool-down", 300, 8.0)]
+PROFILE = {
+    "username": "alex", "firstName": "Alex", "lastName": "Example", "sex": "diverse",
+    "birthDate": "1985-06-15", "weight": 70.0, "height": 176,
+    "maxHr": 188, "maxHrSource": "manual", "restingHr": 52, "restingHrSource": "manual", "source": "manual",
+    "zones": {
+        "hr": {"run": {"lthr": 168, "scheme": "icu7", "bounds": [109, 134, 150, 160, 166, 188]}},
+        "pace": {"threshold": 13.0, "bounds": [9.75, 11.05, 11.96, 13.0, 13.78, 14.95]},
+        "power": {"threshold": 280, "bounds": [154, 210, 252, 294, 336, 420]},
+    },
+}
 GROUPS = ["core", "speed", "incline", "heartRate", "power", "cadence", "energy", "hrv", "rr",
-          "muscleOxygen", "coreTemp", "roomClimate", "glucose", "workout"]
+          "muscleOxygen", "coreTemp", "roomClimate", "glucose", "workout", "profile"]
 
 
 def iso(dt: datetime) -> str:
@@ -53,7 +67,7 @@ class Client:
             if 200 <= status < 300:
                 return
             if status in (401, 403):
-                sys.exit(f"token rejected ({status})")
+                sys.exit(f"not paired ({status}): pair again with --code")
             if status == 404 and path != "/v1/sessions":
                 print("  404: receiver lost the session, re-announcing")
                 self.post("/v1/sessions", self.start_body)
@@ -76,16 +90,34 @@ class Client:
             delay = min(delay * 2, 30)
 
     def _send(self, path: str, body: dict) -> int:
-        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST",
-                                     headers={"Authorization": f"Bearer {self.token}",
-                                              "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                return resp.status
-        except urllib.error.HTTPError as e:
-            return e.code
-        except OSError:
-            return 0
+        return request(self.base + path, body, self.token)[0]
+
+
+def request(url: str, body: dict, token: str | None = None) -> tuple[int, dict]:
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+    except OSError:
+        return 0, {}
+
+
+def pair(url: str, code: str) -> str:
+    """POST /v1/pair with the code from the receiver's console; returns the token."""
+    status, answer = request(url.rstrip("/") + "/v1/pair",
+                             {"code": code, "deviceId": str(uuid.uuid4()).upper(), "deviceName": "Simulator",
+                              "app": {"version": "simulator", "build": "0"}})
+    reasons = {401: "wrong or expired code", 403: "no pairing window open (start the receiver with --pair)",
+               429: "locked after too many wrong codes", 0: "receiver not reachable"}
+    if status != 200:
+        sys.exit(f"pairing failed ({status}): {reasons.get(status, 'unexpected answer')}")
+    print(f"paired with {answer.get('receiverName')}; next time: --token {answer['token']}")
+    return answer["token"]
 
 
 def run(args: argparse.Namespace) -> None:
@@ -97,14 +129,17 @@ def run(args: argparse.Namespace) -> None:
     total = sum(s[1] for s in steps)
     pause_at = total // 2 if args.pause else -1
 
-    client = Client(args.url, args.token)
+    client = Client(args.url, args.token or pair(args.url, args.code))
     session_id = str(uuid.uuid4()).upper()
     start = datetime.now(timezone.utc)
     client.start_body = {
         "sessionId": session_id, "startedAt": iso(start), "timeZone": "Europe/Berlin", "sport": "run",
-        "groups": GROUPS if not args.no_workout else [g for g in GROUPS if g != "workout"],
+        "groups": [g for g in GROUPS if not (g == "workout" and args.no_workout)
+                   and not (g == "profile" and not args.profile)],
         "app": {"version": "simulator", "build": "0"},
     }
+    if args.profile:
+        client.start_body["profile"] = PROFILE
     if not args.no_workout:
         client.start_body["workout"] = {"name": "4x3 min threshold",
                                         "steps": [{"label": s[0], "duration": s[1]} for s in steps]}
@@ -222,11 +257,14 @@ def _sleep(started: float, speedup: float) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", required=True, help="receiver base URL, e.g. http://127.0.0.1:8000")
-    ap.add_argument("--token", required=True)
+    who = ap.add_mutually_exclusive_group(required=True)
+    who.add_argument("--code", help="pairing code from the receiver's console: pair, then stream")
+    who.add_argument("--token", help="token from an earlier pairing")
     ap.add_argument("--speedup", type=float, default=1.0, help="simulated seconds per real second")
     ap.add_argument("--minutes", type=float, default=0, help="stretch or shrink the workout to this length")
     ap.add_argument("--no-workout", action="store_true", help="free run without steps and laps")
     ap.add_argument("--no-pause", dest="pause", action="store_false", help="skip the pause in the middle")
+    ap.add_argument("--no-profile", dest="profile", action="store_false", help="send no profile")
     args = ap.parse_args()
     if args.no_workout and not args.minutes:
         args.minutes = 20

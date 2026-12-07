@@ -4,5 +4,12 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    environment:
+      PAIR: ${PAIR:-}        # PAIR=1 docker compose up -d --force-recreate: pair a new app
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      - state:/data          # the pairing survives rebuilds
+
+volumes:
+  state:

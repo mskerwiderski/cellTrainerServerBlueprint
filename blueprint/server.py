@@ -1,18 +1,24 @@
-"""HTTP server: the protocol endpoints (token) and the live viewer (no login).
+"""HTTP server: the protocol endpoints (paired app) and the live viewer (no login).
 
 Standard library only. Configuration through the environment:
 
-    LIVE_TOKEN   the Bearer token the app sends (required)
-    HOST         bind address, default 127.0.0.1
-    PORT         default 8000
-    LOG_DIR      optional: append every accepted request body to
-                 <LOG_DIR>/<sessionId>.jsonl, to see exactly what arrived
+    STATE_DIR      where the pairing is kept, default ./state
+    RECEIVER_NAME  name the app shows for this receiver
+    HOST           bind address, default 127.0.0.1
+    PORT           default 8000
+    LOG_DIR        optional: append every accepted request body to
+                   <LOG_DIR>/<sessionId>.jsonl, to see exactly what arrived
+
+`--pair` (or PAIR=1) opens a pairing window even when an app is already
+paired; an unpaired receiver always has one. The code appears in this
+console only.
 
 The viewer is deliberately unauthenticated (this is a demo). Whoever reaches
 it sees the streamed health data, so keep it on a private network.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import mimetypes
 import os
@@ -23,6 +29,7 @@ from importlib import resources
 from pathlib import Path
 
 from . import __version__
+from .pairing import Pairing
 from .store import Store
 
 MAX_BODY = 1_000_000          # bytes; larger batches get 413 and the app halves them
@@ -76,7 +83,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(result.status, result.payload)
         body = self.rfile.read(length) if length else b""
         result = self.store.handle(method, self.path, self.headers.get("Authorization"), body)
-        if self.log_dir and result.status == 200 and method == "POST" and not result.payload.get("duplicate"):
+        logged = method == "POST" and not self.path.endswith("/v1/pair")   # never log codes
+        if self.log_dir and result.status == 200 and logged and not result.payload.get("duplicate"):
             self.write_log(body)
         self.send_json(result.status, result.payload)
 
@@ -96,6 +104,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.protocol("POST")
         self.send_json(404, {"error": "not found"})
 
+    def do_DELETE(self):
+        if "/v1/" in self.path:
+            return self.protocol("DELETE")
+        self.send_json(404, {"error": "not found"})
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if "/v1/" in path:
@@ -112,6 +125,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/sessions/"):
             snapshot = self.store.snapshot(path.rsplit("/", 1)[1])
             return self.send_json(200 if snapshot else 404, snapshot or {"error": "unknown session"})
+        if path == "/api/pairing":
+            return self.send_json(200, self.store.pairing_status())
         if path == "/api/feed":
             return self.send_json(200, {"feed": self.store.recent_feed()})
         if path == "/api/stream":
@@ -119,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": "not found"})
 
     def stream(self) -> None:
-        """Server-sent events: feed, session, samples, event, removed."""
+        """Server-sent events: feed, session, samples, event, removed, pairing."""
         q = self.store.subscribe()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -153,18 +168,29 @@ def make_server(store: Store, host: str, port: int, log_dir: Path | None = None)
     return Server((host, port), handler)
 
 
-def main() -> int:
-    token = os.environ.get("LIVE_TOKEN", "")
-    if not token:
-        print("LIVE_TOKEN is not set: the token the app sends as Bearer token.", file=sys.stderr)
-        return 2
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python3 -m blueprint", description="cellTrainer Live receiver and viewer")
+    ap.add_argument("--pair", action="store_true",
+                    help="open a pairing window; pairing a new app replaces the paired one")
+    args = ap.parse_args(argv)
+    if os.environ.get("LIVE_TOKEN"):
+        print("LIVE_TOKEN is no longer used: the app pairs with a code from this console.", file=sys.stderr)
+    pairing = Pairing(Path(os.environ.get("STATE_DIR", "state")),
+                      name=os.environ.get("RECEIVER_NAME") or "cellTrainer Server Blueprint",
+                      announce=lambda line: print(line, flush=True))
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8000"))
     log_dir = Path(os.environ["LOG_DIR"]) if os.environ.get("LOG_DIR") else None
     if log_dir:
         log_dir.mkdir(parents=True, exist_ok=True)
-    server = make_server(Store(token), host, port, log_dir)
+    server = make_server(Store(pairing), host, port, log_dir)
     print(f"cellTrainer Server Blueprint {__version__} on http://{host}:{port}", flush=True)
+    if pairing.device:
+        print(f"Paired with {pairing.device['deviceName']} since {pairing.device['pairedAt']}", flush=True)
+    if (args.pair or os.environ.get("PAIR", "").lower() in ("1", "true", "yes")) and pairing.device:
+        pairing.open_window()
+    else:
+        pairing.status()          # unpaired: opens the window and prints the code
     try:
         server.serve_forever()
     except KeyboardInterrupt:

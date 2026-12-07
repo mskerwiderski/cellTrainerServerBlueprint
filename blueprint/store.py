@@ -2,7 +2,8 @@
 
 Pure logic without HTTP: `Store.handle` takes method, path, Authorization
 header and body bytes and returns a status plus a JSON payload. The HTTP
-server only maps requests onto it, and the tests drive it directly.
+server only maps requests onto it, and the tests drive it directly. Who may
+send is decided by the pairing (pairing.py).
 
 Everything lives in memory. A restart loses the history, but a running
 session carries on: the app gets a 404 for its next request, re-announces
@@ -10,7 +11,7 @@ the session and keeps streaming (protocol section "Responses").
 """
 from __future__ import annotations
 
-import hmac
+import bisect
 import json
 import queue
 import re
@@ -20,6 +21,8 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
+
+from .pairing import Pairing
 
 PROTOCOL_VERSION = 1
 
@@ -49,6 +52,12 @@ AVERAGED_KEYS = (
 # Distribution bins (width per key) for the histogram cards.
 HISTOGRAM_BINS = {"hr": 10, "power": 25}
 
+# Labels of the seven zones a profile's six bounds make (PROTOCOL.md, "Profile").
+ZONE_LABELS = {
+    "garmin5": ["< Z1", "Z1", "Z2", "Z3", "Z4", "Z5", "> Max"],
+    "icu7": ["Z1", "Z2", "Z3", "Z4", "Z5", "Z6", "Z7"],
+}
+
 SESSION_PATH = re.compile(r"/v1/sessions/([^/]+)/(samples|events|end)$")
 
 
@@ -62,15 +71,53 @@ class Result:
     payload: dict
 
 
+def _bounds(family: object) -> list[float] | None:
+    """Six ascending numbers, or None if the profile does not carry this zone family."""
+    bounds = family.get("bounds") if isinstance(family, dict) else None
+    if not isinstance(bounds, list) or len(bounds) != 6:
+        return None
+    if not all(isinstance(b, (int, float)) and not isinstance(b, bool) and b > 0 for b in bounds):
+        return None
+    return sorted(bounds)
+
+
+def zone_config(profile: dict | None, sport: str | None) -> dict[str, dict]:
+    """Sample key -> zone bounds (ascending, in the sample's unit) and labels."""
+    zones = (profile or {}).get("zones")
+    if not isinstance(zones, dict):
+        return {}
+    out: dict[str, dict] = {}
+    hr = zones.get("hr", {}).get(sport) if isinstance(zones.get("hr"), dict) else None
+    if (bounds := _bounds(hr)) is not None:
+        out["hr"] = {"bounds": bounds, "labels": ZONE_LABELS.get(hr.get("scheme"), ZONE_LABELS["icu7"])}
+    if (bounds := _bounds(zones.get("power"))) is not None:
+        out["power"] = {"bounds": bounds, "labels": ZONE_LABELS["icu7"]}
+    if sport == "run" and (bounds := _bounds(zones.get("pace"))) is not None:
+        out["speed"] = {"bounds": bounds, "labels": ZONE_LABELS["icu7"]}       # km/h
+    if sport == "row" and (bounds := _bounds(zones.get("split"))) is not None:
+        # s/500 m -> km/h, so that a faster split is a higher zone like everywhere else
+        out["speed"] = {"bounds": sorted(1800 / b for b in bounds), "labels": ZONE_LABELS["icu7"]}
+    return out
+
+
 class Stats:
     """Incremental session statistics, updated once per received sample."""
 
     def __init__(self) -> None:
+        self.zones: dict[str, dict] = {}       # set from the profile, see zone_config
+        self.zone_seconds: dict[str, list[int]] = {}
         self.values: dict[str, dict] = {}
         self.last: dict[str, float] = {}
         self.histograms: dict[str, dict[int, int]] = {k: {} for k in HISTOGRAM_BINS}
         self.ectopic = 0
         self.rr_count = 0
+
+    def set_zones(self, config: dict[str, dict]) -> None:
+        """Zones from the profile; samples before it arrived are not counted."""
+        for key, z in config.items():
+            if self.zones.get(key, {}).get("bounds") != z["bounds"]:
+                self.zone_seconds[key] = [0] * 7
+        self.zones = config
 
     def add(self, sample: dict) -> None:
         for key in CUMULATIVE_KEYS:
@@ -94,6 +141,11 @@ class Stats:
             if width:
                 low = int(value // width * width)
                 self.histograms[key][low] = self.histograms[key].get(low, 0) + 1
+        for key, z in self.zones.items():
+            value = sample.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+                # bounds are upper limits: a value equal to a bound is still in the lower zone
+                self.zone_seconds[key][bisect.bisect_left(z["bounds"], value)] += 1
         if sample.get("ectopic") is True:
             self.ectopic += 1
         rr = sample.get("rr")
@@ -109,7 +161,12 @@ class Stats:
             key: [{"from": low, "to": low + HISTOGRAM_BINS[key], "seconds": n} for low, n in sorted(bins.items())]
             for key, bins in self.histograms.items() if bins
         }
-        return {"metrics": metrics, "totals": dict(self.last), "histograms": histograms,
+        zones = {}
+        for key, z in self.zones.items():
+            edges = [None, *z["bounds"], None]
+            zones[key] = [{"label": z["labels"][i], "from": edges[i], "to": edges[i + 1],
+                           "seconds": self.zone_seconds[key][i]} for i in range(7)]
+        return {"metrics": metrics, "totals": dict(self.last), "histograms": histograms, "zones": zones,
                 "ectopic": self.ectopic, "rrIntervals": self.rr_count}
 
 
@@ -119,7 +176,6 @@ class Session:
         self.samples: deque[dict] = deque(maxlen=max_samples)
         self.events: deque[dict] = deque(maxlen=1000)
         self.laps: list[dict] = []
-        self.stats = Stats()
         self.summary: dict | None = None
         self.dropped = 0
         self.ended = False
@@ -127,6 +183,8 @@ class Session:
         self.step: dict | None = None
         self.last_seq = int(body["seq"])
         self.last_seen = now
+        self.profile: dict | None = None
+        self.stats = Stats()
         self.announce(body)
 
     def announce(self, body: dict) -> None:
@@ -137,6 +195,9 @@ class Session:
         self.groups = list(body.get("groups") or [])
         self.workout = body.get("workout")
         self.app = body.get("app") or {}
+        if isinstance(body.get("profile"), dict):   # optional group "profile"
+            self.profile = body["profile"]
+        self.stats.set_zones(zone_config(self.profile, self.sport))
 
     def state(self, now: float, idle_seconds: float) -> str:
         if self.ended:
@@ -150,6 +211,7 @@ class Session:
         return {
             "id": self.id, "startedAt": self.started_at, "timeZone": self.time_zone,
             "sport": self.sport, "groups": self.groups, "workout": self.workout, "app": self.app,
+            "profile": self.profile,
             "state": self.state(now, idle_seconds), "step": self.step,
             "elapsed": last.get("elapsed", 0), "active": last.get("active", 0), "dist": last.get("dist", 0),
             "samples": len(self.samples), "dropped": self.dropped, "lastSeq": self.last_seq,
@@ -160,12 +222,10 @@ class Session:
 class Store:
     """All sessions plus the request feed. Thread-safe; one instance per server."""
 
-    def __init__(self, token: str, *, max_sessions: int = 20, max_samples: int = 6 * 3600,
+    def __init__(self, pairing: Pairing, *, max_sessions: int = 20, max_samples: int = 6 * 3600,
                  idle_seconds: float = 300, feed_size: int = 200,
                  clock: Callable[[], float] = time.time) -> None:
-        if not token:
-            raise ValueError("a token is required")
-        self.token = token
+        self.pairing = pairing
         self.max_sessions = max_sessions
         self.max_samples = max_samples
         self.idle_seconds = idle_seconds
@@ -215,12 +275,19 @@ class Store:
 
     def _handle(self, method: str, path: str, authorization: str | None,
                 body: bytes) -> tuple[Result, dict]:
-        expected = f"Bearer {self.token}".encode()
-        if not hmac.compare_digest((authorization or "").encode(), expected):   # constant time
-            return Result(401, {"error": "bad token"}), {"note": "rejected: wrong or missing token"}
+        if path.endswith("/v1/pair") and method == "POST":
+            return self._pair(body)
+        if not self.pairing.authorized(authorization):
+            note = "rejected: not paired" if self.pairing.device is None else "rejected: token of no paired device"
+            return Result(401, {"error": "not paired"}), {"note": note}
 
         if method == "GET" and path.endswith("/v1/ping"):
-            return Result(200, {"protocol": PROTOCOL_VERSION}), {"kind": "ping", "note": "connection test"}
+            return Result(200, {"protocol": PROTOCOL_VERSION, "receiverId": self.pairing.receiver_id,
+                                "receiverName": self.pairing.name}), {"kind": "ping", "note": "connection test"}
+        if method == "DELETE" and path.endswith("/v1/pair"):
+            note = self.pairing.unpair()
+            self._publish("pairing", self.pairing.status())
+            return Result(200, {}), {"kind": "unpair", "note": note}
         if method != "POST":
             return Result(404, {"error": "not found"}), {"note": "unknown endpoint"}
 
@@ -260,6 +327,8 @@ class Store:
         if session is None:
             session = self._new_session(payload, now)
             record["note"] = f"new session, sport {session.sport}, groups {', '.join(session.groups)}"
+            if session.profile:
+                record["note"] += ", with profile"
         else:
             session.last_seq = seq
             session.last_seen = now
@@ -268,6 +337,20 @@ class Store:
             record["note"] += f" — gap before seq {seq}"
         self._publish("session", session.meta(now, self.idle_seconds))
         return Result(200, {}), record
+
+    def _pair(self, body: bytes) -> tuple[Result, dict]:
+        try:
+            payload = json.loads(body or b"null")
+            if not isinstance(payload, dict):
+                raise ValueError
+        except ValueError:
+            return Result(400, {"error": "invalid JSON"}), {"kind": "pair", "note": "invalid body"}
+        outcome = self.pairing.pair(payload)
+        if outcome.status == 200:
+            self._publish("pairing", self.pairing.status())
+        # The feed shows who tried to pair, never the code or the token.
+        preview = {k: payload.get(k) for k in ("deviceId", "deviceName", "app") if k in payload}
+        return Result(outcome.status, outcome.payload), {"kind": "pair", "body": preview, "note": outcome.note}
 
     def _new_session(self, payload: dict, now: float) -> Session:
         session = Session(payload, now, self.max_samples)
@@ -329,6 +412,10 @@ class Store:
                 return None
             return {**s.meta(self.clock(), self.idle_seconds), "samples": list(s.samples),
                     "events": list(s.events), "laps": s.laps, "stats": s.stats.to_dict()}
+
+    def pairing_status(self) -> dict:
+        with self._lock:
+            return self.pairing.status()
 
     def recent_feed(self) -> list[dict]:
         with self._lock:

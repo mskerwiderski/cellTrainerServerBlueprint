@@ -132,3 +132,7 @@ section > h2 { margin-top:0; }
 @media (prefers-reduced-motion: reduce) {
   .state.live .dot, #feed-table tr.fresh td { animation:none; }
 }
+
+/* Pairing status under the page title */
+.pairing { margin:-.4rem 0 1rem; }
+.warn-text { color:var(--warn); }

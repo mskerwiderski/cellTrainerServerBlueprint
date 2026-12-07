@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "celltrainer-server-blueprint"
-version = "0.1.0"
+version = "0.2.0"
 description = "Reference receiver and live viewer for the cellTrainer Live Protocol"
 readme = "README.md"
 license = { text = "MIT" }

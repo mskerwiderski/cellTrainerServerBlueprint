@@ -2,10 +2,9 @@ import json
 
 import pytest
 
+from blueprint.pairing import Pairing
 from blueprint.store import Store
 
-TOKEN = "secret"
-AUTH = f"Bearer {TOKEN}"
 SID = "A1B2C3D4-0000-4000-8000-000000000001"
 
 
@@ -22,13 +21,48 @@ def clock():
     return Clock()
 
 
+class Console:
+    """Collects what the receiver prints; the last line carries the current code."""
+
+    def __init__(self):
+        self.lines = []
+
+    def __call__(self, line):
+        self.lines.append(line)
+
+    @property
+    def code(self):
+        return self.lines[-1].split("code: ")[1].split()[0]
+
+
 @pytest.fixture
-def store(clock):
-    return Store(TOKEN, clock=clock, idle_seconds=300)
+def console():
+    return Console()
 
 
-def post(store, path, body, auth=AUTH):
-    return store.handle("POST", path, auth, json.dumps(body).encode())
+def make_store(tmp_path, clock, console, **kw):
+    return Store(Pairing(tmp_path, announce=console, clock=clock), clock=clock, **kw)
+
+
+def pair(store, console, device="PHONE-1", code=None):
+    store.pairing.status()      # an unpaired receiver opens its window lazily
+    body = {"code": code or console.code, "deviceId": device, "deviceName": f"{device} name"}
+    return store.handle("POST", "/v1/pair", None, json.dumps(body).encode())
+
+
+@pytest.fixture
+def store(tmp_path, clock, console):
+    s = make_store(tmp_path, clock, console, idle_seconds=300)
+    global AUTH
+    AUTH = "Bearer " + pair(s, console).payload["token"]
+    return s
+
+
+AUTH = ""
+
+
+def post(store, path, body, auth=None):
+    return store.handle("POST", path, auth or AUTH, json.dumps(body).encode())
 
 
 def start(store, seq=0, sid=SID, **extra):
@@ -50,7 +84,85 @@ def test_token_is_required(store):
 
 def test_ping(store):
     result = store.handle("GET", "/v1/ping", AUTH, b"")
-    assert (result.status, result.payload) == (200, {"protocol": 1})
+    assert result.status == 200
+    assert result.payload["protocol"] == 1
+    assert result.payload["receiverId"] == store.pairing.receiver_id
+
+
+# ---- pairing ----
+
+def test_unpaired_receiver_rejects_everything_but_pairing(tmp_path, clock, console):
+    s = make_store(tmp_path, clock, console)
+    assert s.handle("GET", "/v1/ping", "Bearer x", b"").status == 401
+    assert s.feed[-1]["note"] == "rejected: not paired"
+    result = pair(s, console)
+    assert result.status == 200
+    assert set(result.payload) == {"token", "receiverId", "receiverName", "protocol"}
+    assert s.handle("GET", "/v1/ping", "Bearer " + result.payload["token"], b"").status == 200
+
+
+def test_code_is_forgiving_about_typing(tmp_path, clock, console):
+    s = make_store(tmp_path, clock, console)
+    s.pairing.status()
+    code = console.code.replace("-", "").lower().replace("0", "o").replace("1", "l")
+    assert pair(s, console, code=" " + code[:4] + " - " + code[4:]).status == 200
+
+
+def test_wrong_codes_lock_the_window(tmp_path, clock, console):
+    s = make_store(tmp_path, clock, console)
+    s.pairing.status()
+    good = console.code
+    for _ in range(5):
+        assert pair(s, console, code="ZZZZ-ZZZZ").status == 401
+    assert pair(s, console, code=good).status == 429
+    assert "ZZZZ" not in json.dumps(list(s.feed)) and good not in json.dumps(list(s.feed))
+
+
+def test_code_expires_and_unpaired_receiver_gets_a_new_one(tmp_path, clock, console):
+    s = make_store(tmp_path, clock, console)
+    s.pairing.status()
+    old = console.code
+    clock.now += 601
+    assert pair(s, console, code=old).status == 401     # a fresh window with a new code
+    assert console.code != old
+    assert pair(s, console).status == 200
+
+
+def test_code_is_single_use_and_paired_receiver_has_no_window(store, console):
+    used = console.code
+    assert pair(store, console, device="PHONE-2", code=used).status == 403
+    assert store.pairing_status()["window"] == "closed"
+
+
+def test_new_pairing_replaces_the_old_device(store, console):
+    store.pairing.open_window()                          # operator: --pair
+    second = pair(store, console, device="PHONE-2")
+    assert second.status == 200
+    assert "replacing PHONE-1 name" in store.feed[-1]["note"]
+    assert store.handle("GET", "/v1/ping", AUTH, b"").status == 401
+    assert store.handle("GET", "/v1/ping", "Bearer " + second.payload["token"], b"").status == 200
+
+
+def test_unpair(store):
+    assert store.handle("DELETE", "/v1/pair", AUTH, b"").status == 200
+    assert store.handle("GET", "/v1/ping", AUTH, b"").status == 401
+    assert store.pairing_status()["paired"] is False
+    assert store.pairing_status()["window"] == "open"
+
+
+def test_pairing_survives_restart(store, tmp_path, clock, console):
+    again = make_store(tmp_path, clock, console)
+    assert again.pairing.receiver_id == store.pairing.receiver_id
+    assert again.handle("GET", "/v1/ping", AUTH, b"").status == 200
+    saved = (tmp_path / "state.json").read_text()
+    assert AUTH.split()[1] not in saved                   # only the hash is stored
+
+
+def test_status_never_reveals_the_code(tmp_path, clock, console):
+    s = make_store(tmp_path, clock, console)
+    status = s.pairing_status()
+    assert status["paired"] is False and status["window"] == "open"
+    assert console.code.replace("-", "") not in json.dumps(status).replace("-", "")
 
 
 def test_base_path_prefix_is_allowed(store):
@@ -144,8 +256,10 @@ def test_silent_after_idle(store, clock):
     assert store.list_sessions()[0]["state"] == "silent"
 
 
-def test_oldest_session_is_evicted(clock):
-    store = Store(TOKEN, clock=clock, max_sessions=2)
+def test_oldest_session_is_evicted(tmp_path, clock, console):
+    store = make_store(tmp_path, clock, console, max_sessions=2)
+    global AUTH
+    AUTH = "Bearer " + pair(store, console).payload["token"]
     q = store.subscribe()
     for i in range(3):
         start(store, sid=f"S{i}")
@@ -156,8 +270,10 @@ def test_oldest_session_is_evicted(clock):
     assert ("removed", {"id": "S0"}) in events
 
 
-def test_sample_buffer_is_bounded(clock):
-    store = Store(TOKEN, clock=clock, max_samples=3)
+def test_sample_buffer_is_bounded(tmp_path, clock, console):
+    store = make_store(tmp_path, clock, console, max_samples=3)
+    global AUTH
+    AUTH = "Bearer " + pair(store, console).payload["token"]
     start(store)
     post(store, f"/v1/sessions/{SID}/samples", {"seq": 1, "samples": [sample(i, hr=100) for i in range(5)]})
     snap = store.snapshot(SID)
@@ -191,6 +307,47 @@ def test_publishes_live_updates(store):
     assert not store._listeners
 
 
-def test_token_must_not_be_empty():
-    with pytest.raises(ValueError):
-        Store("")
+# ---- profile ----
+
+PROFILE = {
+    "username": "alex", "weight": 70.0, "maxHr": 190,
+    "zones": {
+        "hr": {"run": {"lthr": 170, "scheme": "icu7", "bounds": [110, 136, 151, 161, 168, 190]}},
+        "power": {"threshold": 250, "bounds": [137, 187, 225, 262, 300, 375]},
+        "pace": {"threshold": 12.0, "bounds": [9.0, 10.2, 11.0, 12.0, 12.7, 13.8]},
+    },
+}
+
+
+def test_profile_is_kept_and_drives_time_in_zones(store):
+    start(store, profile=PROFILE)
+    post(store, f"/v1/sessions/{SID}/samples", {"seq": 1, "samples": [
+        sample(1, hr=110, speed=8.0), sample(2, hr=111, speed=12.5), sample(3, hr=200, power=0)]})
+    snap = store.snapshot(SID)
+    assert snap["profile"]["username"] == "alex"
+    assert "with profile" in store.feed[-2]["note"]
+    hr = snap["stats"]["zones"]["hr"]
+    assert [z["seconds"] for z in hr] == [1, 1, 0, 0, 0, 0, 1]     # 110 is still Z1, 200 above Z6
+    assert hr[0] == {"label": "Z1", "from": None, "to": 110, "seconds": 1}
+    assert [z["seconds"] for z in snap["stats"]["zones"]["speed"]] == [1, 0, 0, 0, 1, 0, 0]
+    assert sum(z["seconds"] for z in snap["stats"]["zones"]["power"]) == 0   # 0 W is not counted
+
+
+def test_reannounce_without_profile_keeps_it(store):
+    start(store, profile=PROFILE)
+    start(store, seq=1)
+    assert store.snapshot(SID)["profile"]["username"] == "alex"
+
+
+def test_no_profile_no_zones(store):
+    start(store)
+    assert store.snapshot(SID)["stats"]["zones"] == {}
+
+
+def test_rowing_split_zones_count_faster_as_higher(store):
+    profile = {"zones": {"split": {"threshold": 120, "bounds": [150, 140, 130, 125, 120, 115]}}}
+    start(store, sport="row", profile=profile)
+    # 1800 / 15 km/h = 120 s/500 m: exactly on a bound, so still the lower zone (Z5)
+    post(store, f"/v1/sessions/{SID}/samples", {"seq": 1, "samples": [sample(1, speed=15.0), sample(2, speed=10.0)]})
+    seconds = [z["seconds"] for z in store.snapshot(SID)["stats"]["zones"]["speed"]]
+    assert seconds == [1, 0, 0, 0, 1, 0, 0]

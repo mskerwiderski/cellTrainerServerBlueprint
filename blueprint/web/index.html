@@ -43,12 +43,14 @@
         <h1>Live session</h1>
         <select id="session-picker" aria-label="Session" hidden></select>
       </div>
+      <p class="muted small pairing" id="pairing"></p>
 
       <div class="card empty" id="empty">
         <p><strong>No session yet.</strong></p>
-        <p class="muted">In cellTrainer, open <em>Settings → Platforms → Live Streaming</em>, enter this
-          server's HTTPS address and its token, and start a session. Or run the simulator:</p>
-        <pre><code>python3 tools/simulate.py --url http://127.0.0.1:8000 --token "$LIVE_TOKEN" --speedup 10</code></pre>
+        <p class="muted">In cellTrainer, open <em>Settings → Platforms → Live Streaming</em>, pair with
+          this server's HTTPS address and the code from the server console, and start a session. Or let the
+          simulator pair with that code and stream a made-up run:</p>
+        <pre><code>python3 tools/simulate.py --url http://127.0.0.1:8000 --code XXXX-XXXX --speedup 10</code></pre>
       </div>
 
       <div id="session" hidden>
@@ -80,9 +82,13 @@
           <dl class="kv" id="totals"></dl>
         </div>
         <div class="card" id="hist-card" hidden>
-          <h3>Time in range</h3>
+          <h3 id="hist-title">Time in range</h3>
           <div id="hist"></div>
         </div>
+      </div>
+      <div class="card" id="profile-card" hidden>
+        <h3>Profile <span class="muted small">sent with the session start</span></h3>
+        <dl class="kv" id="profile"></dl>
       </div>
       <div class="card" id="laps-card" hidden>
         <h3>Laps</h3>

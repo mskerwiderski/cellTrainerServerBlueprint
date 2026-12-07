@@ -4,19 +4,20 @@ A reference receiver for the **cellTrainer Live Protocol v1** ([PROTOCOL.md](PRO
 small live viewer. cellTrainer is an iOS/iPadOS/macOS training app for treadmills, bikes and
 rowers; it can stream a running session to a server the user runs. This repository shows what arrives there and what a receiver has to do with it.
 
-It is a **demo and a starting point**, not a product: everything lives in memory, there is one
-token, and the viewer has no login.
+It is a **demo and a starting point**, not a product: sessions live in memory, exactly one app
+can be paired, and the viewer has no login.
 
 ![Live view](docs/screenshot.jpg)
 
 ## What the viewer shows
 
-- **Live** — state of the session (live, paused, silent, ended), the current workout step, a
-  tile per metric with its current value, and a chart per metric over the session; pauses are
-  shaded.
+- **Live** — which app is paired, state of the session (live, paused, silent, ended), the
+  athlete, the current workout step, a tile per metric with its current value, and a chart per
+  metric over the session; pauses are shaded.
 - **Statistics** — current, average, minimum and maximum per metric (pace derived for runs),
   totals (distance, climb, energy and its fat/carb split, RR intervals, ectopic beats), time in
-  heart-rate and power ranges, laps, events, and the summary the app sends with `/end`.
+  the athlete's heart-rate, power and pace (or split) zones when the app sent its profile (else in
+  fixed ranges), the profile itself, laps, events, and the summary the app sends with `/end`.
 - **Requests** — every request the app sent, newest first, with `seq`, status and what the
   receiver made of it (duplicate, gap, unknown keys, re-announce …). Click a row for the body.
 
@@ -27,29 +28,47 @@ Updates reach the browser over server-sent events; nothing polls.
 Python 3.10 or newer, no dependencies:
 
 ```bash
-export LIVE_TOKEN=$(openssl rand -hex 24)
 python3 -m blueprint
 ```
 
-Open <http://127.0.0.1:8000>. Without the app at hand, stream a made-up interval run (ten
-simulated seconds per real second):
+It prints a **pairing code** (`Pairing code: K7QD-9M2X`, valid ten minutes) and keeps printing a
+new one while no app is paired. Open <http://127.0.0.1:8000>. Without the app at hand, let the
+simulator pair with that code and stream a made-up interval run (ten simulated seconds per real
+second):
 
 ```bash
-python3 tools/simulate.py --url http://127.0.0.1:8000 --token "$LIVE_TOKEN" --speedup 10
+python3 tools/simulate.py --url http://127.0.0.1:8000 --code K7QD-9M2X --speedup 10
 ```
 
-`tools/simulate.py --help` lists more options (`--minutes`, `--no-workout`, `--no-pause`). The
-simulator is also a client-side example of the protocol: `seq` across all requests, the same
-body on a retry, re-announce after `404`, half the batch after `413`.
+It prints a token for the next runs (`--token …`), so it doesn't need a new code each time.
+`tools/simulate.py --help` lists more options (`--minutes`, `--no-workout`, `--no-pause`,
+`--no-profile`). The simulator is also a client-side example of the protocol: pairing, `seq`
+across all requests, the same body on a retry, re-announce after `404`, half the batch after
+`413`.
+
+### Pairing
+
+Exactly one app may stream to the receiver ([PROTOCOL.md, "Pairing"](PROTOCOL.md#pairing)). The
+code appears **only in the console**, never in the viewer, because the viewer has no login. The
+pairing is kept in `state/state.json` (token as a hash only) and survives restarts.
+
+- **Pair another app** (a new phone, or the app again after the simulator): restart with
+  `python3 -m blueprint --pair` and enter the new code. The new pairing replaces the old one; the
+  old app is told to pair again.
+- **Unpair** from the app, or stop the receiver and delete `state/state.json`.
+- Five wrong codes lock the window until it expires (ten minutes).
 
 ### Docker
 
 ```bash
-cp .env.example .env          # put a token into LIVE_TOKEN
+cp .env.example .env          # optional: a receiver name
 docker compose up -d --build
+docker compose logs blueprint # the pairing code
 ```
 
-The container listens on `127.0.0.1:8000` of the host.
+The container listens on `127.0.0.1:8000` of the host and keeps the pairing in the volume
+`state`. To pair another app: `PAIR=1 docker compose up -d --force-recreate`, then read the code
+from the logs.
 
 ## Connecting cellTrainer
 
@@ -65,9 +84,9 @@ The app only talks **HTTPS** (App Transport Security), so the receiver needs a T
   }
   ```
 
-Then in cellTrainer: **Settings → Platforms → Live Streaming** — enter the HTTPS address and the
-token, tap **Test**, switch it on (the app asks for consent once per host) and choose which data
-groups to send. The next session streams.
+Then in cellTrainer: **Settings → Platforms → Live Streaming** — enter the HTTPS address, pair
+with the code from the console, switch streaming on (the app asks for consent once per receiver)
+and choose which data groups to send, the profile among them. The next session streams.
 
 The app appends `/v1/...` to whatever base URL you enter, so the protocol endpoints also work
 under a path prefix (`https://example.org/live`). The viewer, however, expects to sit at the root
@@ -77,7 +96,9 @@ of its host: behind a prefix, let the proxy strip it (Caddy: `handle_path /live/
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LIVE_TOKEN` | — (required) | The token the app sends as `Authorization: Bearer …` |
+| `STATE_DIR` | `./state` (`/data` in Docker) | Where the pairing is kept |
+| `RECEIVER_NAME` | `cellTrainer Server Blueprint` | The name the app shows for this receiver |
+| `PAIR` | unset | `1`: open a pairing window at startup, like `--pair` |
 | `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Bind address |
 | `PORT` | `8000` | Port |
 | `LOG_DIR` | unset | If set, every accepted request body is appended to `<LOG_DIR>/<sessionId>.jsonl` |
@@ -85,20 +106,24 @@ of its host: behind a prefix, let the proxy strip it (Caddy: `handle_path /live/
 ## Security and privacy
 
 - **The viewer has no login, on purpose.** Whoever can reach it sees the streamed data — heart
-  rate, HRV, glucose and the like are health data. Keep it on a private network (tailnet, VPN,
+  rate, HRV, glucose and the like are health data, and the profile adds name, birth date, weight
+  and zones. Keep it on a private network (tailnet, VPN,
   localhost). If you expose it publicly, put authentication in your proxy in front of everything
   except `/v1/*` (the app authenticates those requests with the token).
-- The token is compared in constant time. Use a long random one; anyone who knows it can write
-  sessions into the receiver.
-- Data stay in memory unless `LOG_DIR` is set; a restart forgets them.
-- This is a single-user demo. A real service needs per-user tokens, persistence, retention
+- Only the paired app can write. Its token is random (256 bits), stored as a SHA-256 hash and
+  compared in constant time. The pairing code is single-use, short-lived, rate-limited and only
+  printed to the console; it is never logged, not even with `LOG_DIR`.
+- Session data stay in memory unless `LOG_DIR` is set; a restart forgets them (the pairing
+  stays).
+- This is a single-user demo. A real service needs a pairing per user, persistence, retention
   rules and authentication for the viewer.
 
 ## How it works
 
 | File | Role |
 |---|---|
-| [`blueprint/store.py`](blueprint/store.py) | The protocol, without HTTP: token check, `seq` handling, sessions, statistics, the request feed, live-update fan-out |
+| [`blueprint/store.py`](blueprint/store.py) | The protocol, without HTTP: `seq` handling, sessions, statistics and zones, the request feed, live-update fan-out |
+| [`blueprint/pairing.py`](blueprint/pairing.py) | The one paired app: pairing window and code, token check, state file |
 | [`blueprint/server.py`](blueprint/server.py) | HTTP server (standard library): protocol endpoints, viewer API, server-sent events |
 | [`blueprint/web/`](blueprint/web) | The viewer: plain HTML, CSS and JavaScript, charts on `<canvas>` |
 | [`tools/simulate.py`](tools/simulate.py) | Synthetic session streamed like the app does |
@@ -108,7 +133,8 @@ What the receiver does with the protocol's edge cases:
 
 | Situation | Answer | Why |
 |---|---|---|
-| Wrong or missing token | `401` | The app stops streaming and shows "token rejected" |
+| Not paired, or a token of an app that was replaced | `401` | The app stops streaming and asks to pair again |
+| Wrong pairing code | `401`; after 5, `429` until the window expires | Guessing a 40-bit code online is hopeless |
 | `seq` already seen | `200`, ignored | It is a retry of a request whose answer got lost |
 | `seq` jumps ahead | `200`, noted | Only a receiver that lost state causes gaps; carry on |
 | Unknown session (e.g. after a restart) | `404` | The app re-announces the session and continues |

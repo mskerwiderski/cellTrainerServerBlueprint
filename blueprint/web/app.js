@@ -42,6 +42,7 @@ const app = {
   charts: new Map(),      // key -> { el, canvas, now }
   renderQueued: false,
   scrolled: false,        // initial jump to the #anchor done
+  pairing: null,          // /api/pairing: who may send (never the code)
 };
 
 const $ = (id) => document.getElementById(id);
@@ -112,8 +113,11 @@ async function getJSON(url) {
 async function loadAll() {
   app.loading = true;
   try {
-    const [list, feed] = await Promise.all([getJSON("/api/sessions"), getJSON("/api/feed")]);
+    const [list, feed, pairing] = await Promise.all(
+      [getJSON("/api/sessions"), getJSON("/api/feed"), getJSON("/api/pairing")]);
     app.idle = list.idleSeconds || app.idle;
+    app.pairing = pairing;
+    renderPairing();
     app.sessions.clear();
     for (const m of list.sessions.slice().reverse()) putSession(m, false);
     app.feed = [];
@@ -172,7 +176,7 @@ function connect() {
     conn.textContent = "reconnecting…";
     conn.className = "conn bad";
   };
-  for (const type of ["feed", "session", "samples", "event", "removed"]) {
+  for (const type of ["feed", "session", "samples", "event", "removed", "pairing"]) {
     es.addEventListener(type, (e) => {
       const data = JSON.parse(e.data);
       if (app.loading) app.buffer.push([type, data]);
@@ -217,6 +221,10 @@ function handle(type, data) {
       scheduleRender();
       return;
     }
+    case "pairing":
+      app.pairing = data;
+      renderPairing();
+      return;
     case "removed":
       app.sessions.delete(data.id);
       if (data.id === app.current) select(newestId(), false);
@@ -261,6 +269,20 @@ function render() {
   }
 }
 
+function renderPairing() {
+  const p = app.pairing;
+  if (!p) return;
+  const el = $("pairing");
+  if (p.paired) {
+    el.innerHTML = `Paired with <strong>${esc(p.deviceName)}</strong> since ${esc(clock(p.pairedAt))}` +
+      (p.window === "open" ? " · pairing window open: a new app would replace it (code in the server console)" : "");
+  } else if (p.window === "locked") {
+    el.innerHTML = `<span class="error">Not paired · locked after too many wrong codes until ${esc(clock(p.windowExpires))}</span>`;
+  } else {
+    el.innerHTML = `<span class="warn-text">Not paired</span> · the pairing code is in the server console`;
+  }
+}
+
 function renderPicker() {
   const sel = $("session-picker");
   const items = [...app.sessions.values()].reverse();
@@ -280,7 +302,8 @@ function renderStatus(m) {
   const st = stateOf(m);
   $("state").className = `state ${st}`;
   $("state-text").textContent = st;
-  $("title").textContent = [SPORT[m.sport] || m.sport || "Session", m.workout?.name].filter(Boolean).join(" · ");
+  $("title").textContent = [athlete(m.profile), SPORT[m.sport] || m.sport || "Session", m.workout?.name]
+    .filter(Boolean).join(" · ");
   const step = $("step");
   const steps = m.workout?.steps?.length;
   step.hidden = !m.step || st === "ended";
@@ -471,7 +494,16 @@ function renderStats(m) {
   if (metrics.dfa || metrics.rmssd || ectopic) kv.push(["Ectopic beats", ectopic]);
   $("totals").innerHTML = kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
 
+  renderProfile(m);
+  const zones = Object.entries(app.data.stats.zones || {});
+  if (zones.length) {
+    $("hist-card").hidden = false;
+    $("hist-title").textContent = "Time in zones";
+    $("hist").innerHTML = zones.map(([key, z]) => zoneBars(key, z, m)).join("");
+    return renderLapsEvents(m);
+  }
   const hist = Object.entries(histograms || {});
+  $("hist-title").textContent = "Time in range";
   $("hist-card").hidden = !hist.length;
   $("hist").innerHTML = hist.map(([key, bins]) => {
     const total = bins.reduce((a, b) => a + b.seconds, 0) || 1;
@@ -482,7 +514,10 @@ function renderStats(m) {
       `<span class="track"><span class="fill ${esc(key)}" style="width:${(b.seconds / max) * 100}%; display:block"></span></span>` +
       `<span class="secs">${dur(b.seconds)} · ${Math.round((b.seconds / total) * 100)}%</span></div>`).join("") + "</div>";
   }).join("");
+  renderLapsEvents(m);
+}
 
+function renderLapsEvents(m) {
   const laps = app.data.laps;
   $("laps-card").hidden = !laps.length;
   $("laps-table").tBodies[0].innerHTML = laps.map((l) =>
@@ -505,6 +540,75 @@ function renderStats(m) {
     $("summary").innerHTML = Object.entries(sum).map(([k, v]) =>
       `<dt>${esc(k)}</dt><dd>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</dd>`).join("");
   }
+}
+
+// ---------- profile and zones ----------
+
+function athlete(p) {
+  if (!p) return "";
+  return [p.firstName, p.lastName].filter(Boolean).join(" ") || p.username || "";
+}
+
+function split(kmh) {
+  return kmh > 0.5 ? `${dur(1800 / kmh)} /500 m` : "–";
+}
+
+/** A zone edge in the unit people read: pace for runs, split for rows. */
+function zoneEdge(key, v, m) {
+  if (v == null) return "";
+  if (key === "speed" && m.sport === "run") return pace(v).replace(" /km", "");
+  if (key === "speed" && m.sport === "row") return split(v).replace(" /500 m", "");
+  return num(v);
+}
+
+function zoneBars(key, zones, m) {
+  const total = zones.reduce((a, z) => a + z.seconds, 0) || 1;
+  const max = Math.max(1, ...zones.map((z) => z.seconds));
+  const name = key === "hr" ? "Heart rate" : key === "power" ? "Power"
+    : m.sport === "row" ? "Split" : "Pace";
+  const unit = key === "hr" ? "bpm" : key === "power" ? "W" : m.sport === "row" ? "/500 m" : "/km";
+  // Pace and split read the other way round: a lower number is a higher zone.
+  const range = (z) => {
+    const a = zoneEdge(key, z.from, m), b = zoneEdge(key, z.to, m);
+    if (key === "speed") return !a ? `slower than ${b}` : !b ? `faster than ${a}` : `${a}–${b}`;
+    return !a ? `≤ ${b}` : !b ? `> ${a}` : `${a}–${b}`;
+  };
+  return `<div class="hist"><h4>${esc(name)} <span class="faint">${esc(unit)}</span></h4>` + zones.map((z) =>
+    `<div class="bar"><span>${esc(z.label)} <span class="faint">${esc(range(z))}</span></span>` +
+    `<span class="track"><span class="fill ${esc(key)}" style="width:${(z.seconds / max) * 100}%; display:block"></span></span>` +
+    `<span class="secs">${dur(z.seconds)} · ${Math.round((z.seconds / total) * 100)}%</span></div>`).join("") + "</div>";
+}
+
+const SEX = { male: "male", female: "female", diverse: "diverse" };
+
+function age(birthDate, at) {
+  const b = new Date(birthDate), t = at ? new Date(at) : new Date();
+  if (isNaN(b) || isNaN(t)) return null;
+  let a = t.getFullYear() - b.getFullYear();
+  if (t.getMonth() < b.getMonth() || (t.getMonth() === b.getMonth() && t.getDate() < b.getDate())) a--;
+  return a;
+}
+
+function renderProfile(m) {
+  const p = m.profile;
+  $("profile-card").hidden = !p;
+  if (!p) return;
+  const z = p.zones || {};
+  const hr = z.hr?.[m.sport];
+  const kv = [
+    ["Name", athlete(p)], ["User", p.username], ["Sex", SEX[p.sex]],
+    ["Born", p.birthDate ? `${p.birthDate} (age ${age(p.birthDate, m.startedAt)})` : null],
+    ["Weight", p.weight != null ? `${num(p.weight, 1)} kg` : null],
+    ["Height", p.height != null ? `${num(p.height)} cm` : null],
+    ["Max HR", p.maxHr != null ? `${p.maxHr} bpm${p.maxHrSource ? ` (${p.maxHrSource})` : ""}` : null],
+    ["Resting HR", p.restingHr != null ? `${p.restingHr} bpm${p.restingHrSource ? ` (${p.restingHrSource})` : ""}` : null],
+    [`LTHR (${SPORT[m.sport] || m.sport})`, hr?.lthr != null ? `${hr.lthr} bpm` : null],
+    ["Threshold pace", z.pace?.threshold ? `${pace(z.pace.threshold)}` : null],
+    ["FTP", z.power?.threshold ? `${num(z.power.threshold)} W` : null],
+    ["Threshold split", z.split?.threshold ? `${dur(z.split.threshold)} /500 m` : null],
+    ["Imported from", p.source],
+  ].filter(([, v]) => v != null && v !== "");
+  $("profile").innerHTML = kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
 }
 
 // ---------- request feed ----------
