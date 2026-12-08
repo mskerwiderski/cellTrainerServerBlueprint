@@ -2,7 +2,7 @@
 
 Standard library only. Configuration through the environment:
 
-    STATE_DIR      where the pairing is kept, default ./state
+    STATE_DIR      where the pairings are kept, default ./state
     RECEIVER_NAME  name the app shows for this receiver
     PUBLIC_URL     optional https address the app uses; with it, the receiver
                    announces itself on the local network (Bonjour)
@@ -11,9 +11,12 @@ Standard library only. Configuration through the environment:
     LOG_DIR        optional: append every accepted request body to
                    <LOG_DIR>/<sessionId>.jsonl, to see exactly what arrived
 
-`--pair` (or PAIR=1) opens a pairing window even when an app is already
-paired; an unpaired receiver always has one. The code appears in this
-console only.
+`--pair` (or PAIR=1) opens a pairing window even when apps are already
+paired, to add another one; an unpaired receiver always has one. The code
+appears in this console only.
+
+The viewer's start page lists the paired users; each has a page of its own
+at /u/<pairingId> with only that user's sessions and requests.
 
 The viewer is deliberately unauthenticated (this is a demo). Whoever reaches
 it sees the streamed health data, so keep it on a private network.
@@ -25,15 +28,17 @@ import json
 import mimetypes
 import os
 import queue
+import re
 import signal
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
 from .discovery import announce
-from .pairing import Pairing
+from .pairing import Pairing, display_name
 from .store import Store
 
 MAX_BODY = 1_000_000          # bytes; larger batches get 413 and the app halves them
@@ -41,6 +46,8 @@ KEEPALIVE_SECONDS = 15
 WEB = resources.files(__package__) / "web"
 STATIC = {"/app.css", "/app.js", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png",
           "/icon-512.png", "/site.webmanifest", "/ui/tokens.css", "/ui/components.css", "/ui/shell.js"}
+USER_PAGE = re.compile(r"/u/[0-9a-f]{12}/?")
+SNAPSHOT = re.compile(r"/api/sessions/([0-9a-f]{12})/([^/]+)")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -114,10 +121,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": "not found"})
 
     def do_GET(self):
-        path = self.path.split("?", 1)[0]
+        url = urlsplit(self.path)
+        path = url.path
+        pid = (parse_qs(url.query).get("pairing") or [None])[0]
         if "/v1/" in path:
             return self.protocol("GET")
-        if path == "/":
+        if path == "/" or USER_PAGE.fullmatch(path):
             return self.send_file("/index.html")
         if path in STATIC:
             return self.send_file(path)
@@ -125,14 +134,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"ok": True, "version": __version__})
         if path == "/api/sessions":
             return self.send_json(200, {"idleSeconds": self.store.idle_seconds,
-                                        "sessions": self.store.list_sessions()})
-        if path.startswith("/api/sessions/"):
-            snapshot = self.store.snapshot(path.rsplit("/", 1)[1])
+                                        "sessions": self.store.list_sessions(pid)})
+        if m := SNAPSHOT.fullmatch(path):
+            snapshot = self.store.snapshot(m.group(1), m.group(2))
             return self.send_json(200 if snapshot else 404, snapshot or {"error": "unknown session"})
         if path == "/api/pairing":
             return self.send_json(200, self.store.pairing_status())
         if path == "/api/feed":
-            return self.send_json(200, {"feed": self.store.recent_feed()})
+            return self.send_json(200, {"feed": self.store.recent_feed(pid)})
         if path == "/api/stream":
             return self.stream()
         self.send_json(404, {"error": "not found"})
@@ -175,7 +184,7 @@ def make_server(store: Store, host: str, port: int, log_dir: Path | None = None)
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python3 -m blueprint", description="cellTrainer Live receiver and viewer")
     ap.add_argument("--pair", action="store_true",
-                    help="open a pairing window; pairing a new app replaces the paired one")
+                    help="open a pairing window to add another app; the paired ones stay paired")
     args = ap.parse_args(argv)
     if os.environ.get("LIVE_TOKEN"):
         print("LIVE_TOKEN is no longer used: the app pairs with a code from this console.", file=sys.stderr)
@@ -189,9 +198,10 @@ def main(argv: list[str] | None = None) -> int:
         log_dir.mkdir(parents=True, exist_ok=True)
     server = make_server(Store(pairing), host, port, log_dir)
     print(f"cellTrainer Server Blueprint {__version__} on http://{host}:{port}", flush=True)
-    if pairing.device:
-        print(f"Paired with {pairing.device['deviceName']} since {pairing.device['pairedAt']}", flush=True)
-    if (args.pair or os.environ.get("PAIR", "").lower() in ("1", "true", "yes")) and pairing.device:
+    for device in pairing.devices:
+        print(f"Paired with {display_name(device)} ({device.get('deviceName')}) since {device.get('pairedAt')}",
+              flush=True)
+    if (args.pair or os.environ.get("PAIR", "").lower() in ("1", "true", "yes")) and pairing.devices:
         pairing.open_window()
     else:
         pairing.status()          # unpaired: opens the window and prints the code

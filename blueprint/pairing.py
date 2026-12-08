@@ -1,11 +1,15 @@
-"""Pairing: exactly one app may stream to this receiver (PROTOCOL.md, "Pairing").
+"""Pairing: which apps may stream to this receiver (PROTOCOL.md, "Pairing").
 
 The operator opens a pairing window; the receiver prints a one-time code to
 its console. The app sends that code to `POST /v1/pair` and gets a random
-token back, which it sends as `Authorization: Bearer` from then on. A new
-pairing replaces the old one, so the previously paired app gets 401.
+token back, which it sends as `Authorization: Bearer` from then on.
 
-The receiver keeps only the SHA-256 of the token. Pairing and receiver ID
+Each app (one `deviceId`: one user profile on one device) has a pairing of
+its own, so two people sharing an iPad can both stream here. Pairing again
+with the same `deviceId` replaces only that app's pairing; the old token
+then gets 401.
+
+The receiver keeps only the SHA-256 of each token. Pairings and receiver ID
 live in `<state_dir>/state.json` and survive a restart.
 """
 from __future__ import annotations
@@ -51,6 +55,15 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def pairing_id(device_id: str) -> str:
+    """Stable per app, so a user's page keeps its address when the app pairs again."""
+    return hashlib.sha256(device_id.encode()).hexdigest()[:12]
+
+
+def display_name(device: dict) -> str:
+    return device.get("userName") or device.get("deviceName") or "cellTrainer"
+
+
 @dataclass
 class Outcome:
     status: int
@@ -59,7 +72,7 @@ class Outcome:
 
 
 class Pairing:
-    """The one paired device plus the pairing window. Not thread-safe; the Store locks."""
+    """The paired apps plus the pairing window. Not thread-safe; the Store locks."""
 
     def __init__(self, state_dir: Path, *, name: str = "cellTrainer Server Blueprint",
                  announce: Callable[[str], None] = print,
@@ -70,11 +83,15 @@ class Pairing:
         self.clock = clock or time.time
         state = self._load()
         self.receiver_id: str = state.get("receiverId") or str(uuid.uuid4())
-        self.device: dict | None = state.get("pairing")
+        self.devices: list[dict] = list(state.get("pairings") or [])
+        if isinstance(state.get("pairing"), dict):        # state.json before 0.4.0: one pairing
+            self.devices.append(state["pairing"])
+        for device in self.devices:
+            device.setdefault("pairingId", pairing_id(device.get("deviceId", "")))
         self.code: str | None = None
         self.expires = 0.0
         self.failures = 0
-        if not state.get("receiverId"):
+        if not state.get("receiverId") or "pairing" in state:
             self._save()
 
     # ---- state file ----
@@ -88,7 +105,7 @@ class Pairing:
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"receiverId": self.receiver_id, "pairing": self.device}, indent=2))
+        tmp.write_text(json.dumps({"receiverId": self.receiver_id, "pairings": self.devices}, indent=2))
         os.chmod(tmp, 0o600)
         os.replace(tmp, self.path)   # never a half-written file
 
@@ -107,7 +124,7 @@ class Pairing:
         now = self.clock()
         if self.code and now >= self.expires:
             self.code = None
-        if self.code is None and self.device is None:
+        if self.code is None and not self.devices:
             self.open_window()        # an unpaired receiver always has a window open
         if self.code is None:
             return "closed"
@@ -133,33 +150,44 @@ class Pairing:
             return Outcome(401, {"error": "wrong or expired code"},
                            f"wrong pairing code ({left} attempt{'s' if left != 1 else ''} left)")
         token = secrets.token_urlsafe(32)
-        replaced = self.device
-        self.device = {
+        replaced = next((d for d in self.devices if d.get("deviceId") == device_id), None)
+        device = {
+            "pairingId": pairing_id(device_id),
             "deviceId": device_id,
             "deviceName": str(body.get("deviceName") or "cellTrainer"),
             "tokenSha256": token_hash(token),
             "pairedAt": _iso(self.clock()),
         }
+        if isinstance(body.get("userName"), str) and body["userName"].strip():
+            device["userName"] = body["userName"].strip()[:60]
+        self.devices = [d for d in self.devices if d is not replaced] + [device]
         self.code = None
         self._save()
-        note = f"paired with {self.device['deviceName']}"
+        note = f"paired with {display_name(device)} ({device['deviceName']})"
         if replaced:
-            note += f", replacing {replaced.get('deviceName')}"
+            note += ", replacing its earlier pairing"
         return Outcome(200, {"token": token, "receiverId": self.receiver_id, "receiverName": self.name,
                              "protocol": 1}, note)
 
-    def unpair(self) -> str:
-        name = (self.device or {}).get("deviceName")
-        self.device = None
+    def unpair(self, device: dict) -> str:
+        self.devices = [d for d in self.devices if d is not device]
         self._save()
-        self._window_state()          # unpaired again: a fresh code for the console
-        return f"unpaired {name}"
+        self._window_state()          # nobody paired any more: a fresh code for the console
+        return f"unpaired {display_name(device)}"
 
-    def authorized(self, authorization: str | None) -> bool:
-        if not self.device or not authorization or not authorization.startswith("Bearer "):
-            return False
+    def authorized(self, authorization: str | None) -> dict | None:
+        """The pairing the Bearer token belongs to, or None."""
+        if not authorization or not authorization.startswith("Bearer "):
+            return None
         presented = token_hash(authorization[len("Bearer "):])
-        return hmac.compare_digest(presented, self.device["tokenSha256"])   # constant time
+        found = None
+        for device in self.devices:   # constant time per pairing, and no early exit
+            if hmac.compare_digest(presented, device["tokenSha256"]):
+                found = device
+        return found
+
+    def find(self, pid: str) -> dict | None:
+        return next((d for d in self.devices if d["pairingId"] == pid), None)
 
     def status(self) -> dict:
         """For the viewer. Never contains the code or the token hash."""
@@ -167,9 +195,9 @@ class Pairing:
         return {
             "receiverId": self.receiver_id,
             "receiverName": self.name,
-            "paired": self.device is not None,
-            "deviceName": (self.device or {}).get("deviceName"),
-            "pairedAt": (self.device or {}).get("pairedAt"),
+            "paired": bool(self.devices),
+            "pairings": [{"id": d["pairingId"], "name": display_name(d), "deviceName": d.get("deviceName"),
+                          "pairedAt": d.get("pairedAt")} for d in self.devices],
             "window": state,
             "windowExpires": _iso(self.expires) if state != "closed" else None,
         }

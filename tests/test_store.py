@@ -2,10 +2,11 @@ import json
 
 import pytest
 
-from blueprint.pairing import Pairing
+from blueprint.pairing import Pairing, pairing_id
 from blueprint.store import Store
 
 SID = "A1B2C3D4-0000-4000-8000-000000000001"
+PID = pairing_id("PHONE-1")
 
 
 class Clock:
@@ -134,20 +135,74 @@ def test_code_is_single_use_and_paired_receiver_has_no_window(store, console):
     assert store.pairing_status()["window"] == "closed"
 
 
-def test_new_pairing_replaces_the_old_device(store, console):
-    store.pairing.open_window()                          # operator: --pair
-    second = pair(store, console, device="PHONE-2")
-    assert second.status == 200
-    assert "replacing PHONE-1 name" in store.feed[-1]["note"]
-    assert store.handle("GET", "/v1/ping", AUTH, b"").status == 401
-    assert store.handle("GET", "/v1/ping", "Bearer " + second.payload["token"], b"").status == 200
+def pair_second(store, console, device="PHONE-2", **extra):
+    """Operator starts with --pair; a second app pairs. Returns its Authorization header."""
+    store.pairing.open_window()
+    body = {"code": console.code, "deviceId": device, "deviceName": f"{device} name", **extra}
+    result = store.handle("POST", "/v1/pair", None, json.dumps(body).encode())
+    assert result.status == 200
+    return "Bearer " + result.payload["token"]
 
 
-def test_unpair(store):
+def test_second_app_is_added_and_both_stay_paired(store, console):
+    second = pair_second(store, console, userName="Yvonne")
+    assert store.handle("GET", "/v1/ping", AUTH, b"").status == 200
+    assert store.handle("GET", "/v1/ping", second, b"").status == 200
+    pairings = store.pairing_status()["pairings"]
+    assert [p["name"] for p in pairings] == ["PHONE-1 name", "Yvonne"]   # userName wins over deviceName
+    assert pairings[1]["id"] == pairing_id("PHONE-2")
+    assert store.pairing_status()["window"] == "closed"                   # the code was used
+
+
+def test_pairing_again_replaces_only_that_app(store, console):
+    second = pair_second(store, console)
+    again = pair_second(store, console, device="PHONE-1")
+    assert "replacing its earlier pairing" in store.feed[-1]["note"]
+    assert store.handle("GET", "/v1/ping", AUTH, b"").status == 401      # old token of PHONE-1
+    assert store.handle("GET", "/v1/ping", again, b"").status == 200
+    assert store.handle("GET", "/v1/ping", second, b"").status == 200
+    assert [p["id"] for p in store.pairing_status()["pairings"]] == [pairing_id("PHONE-2"), PID]
+
+
+def test_sessions_are_separated_by_pairing(store, console):
+    second = pair_second(store, console)
+    start(store)
+    assert post(store, f"/v1/sessions/{SID}/samples", {"seq": 1, "samples": [sample(1)]}, second).status == 404
+    assert post(store, "/v1/sessions", {"seq": 0, "sessionId": SID, "sport": "ride"}, second).status == 200
+    assert store.snapshot(PID, SID)["sport"] == "run"
+    assert store.snapshot(pairing_id("PHONE-2"), SID)["sport"] == "ride"
+    assert [s["sport"] for s in store.list_sessions(PID)] == ["run"]
+    assert len(store.list_sessions()) == 2
+    assert {r.get("pairing") for r in store.recent_feed(PID)} == {PID}
+
+
+def test_unpair_ends_only_the_callers_pairing(store, console):
+    second = pair_second(store, console)
+    start(store)
+    q = store.subscribe()
     assert store.handle("DELETE", "/v1/pair", AUTH, b"").status == 200
     assert store.handle("GET", "/v1/ping", AUTH, b"").status == 401
+    assert store.handle("GET", "/v1/ping", second, b"").status == 200
+    assert store.list_sessions() == []                                    # its page goes with it
+    assert ("removed", {"pairing": PID, "id": SID}) in [q.get_nowait() for _ in range(q.qsize())]
+    assert store.pairing_status()["window"] == "closed"                   # PHONE-2 is still paired
+
+
+def test_unpair_last_app_opens_the_window(store):
+    assert store.handle("DELETE", "/v1/pair", AUTH, b"").status == 200
     assert store.pairing_status()["paired"] is False
     assert store.pairing_status()["window"] == "open"
+
+
+def test_single_pairing_state_is_migrated(tmp_path, clock, console):
+    old = {"receiverId": "R1", "pairing": {"deviceId": "PHONE-1", "deviceName": "Old",
+                                           "tokenSha256": "ab", "pairedAt": "2026-12-01T00:00:00Z"}}
+    (tmp_path / "state.json").write_text(json.dumps(old))
+    s = make_store(tmp_path, clock, console)
+    assert s.pairing_status()["pairings"][0] == {"id": PID, "name": "Old", "deviceName": "Old",
+                                                 "pairedAt": "2026-12-01T00:00:00Z"}
+    saved = json.loads((tmp_path / "state.json").read_text())
+    assert "pairing" not in saved and saved["pairings"][0]["pairingId"] == PID
 
 
 def test_pairing_survives_restart(store, tmp_path, clock, console):
@@ -176,7 +231,7 @@ def test_samples_build_statistics(store):
     result = post(store, f"/v1/sessions/{SID}/samples",
                   {"seq": 1, "samples": [sample(1, hr=120, kcal=1.0), sample(2, hr=140, kcal=2.5)]})
     assert result.status == 200
-    snap = store.snapshot(SID)
+    snap = store.snapshot(PID, SID)
     assert len(snap["samples"]) == 2
     hr = snap["stats"]["metrics"]["hr"]
     assert (hr["last"], hr["avg"], hr["min"], hr["max"], hr["n"]) == (140, 130, 120, 140, 2)
@@ -191,7 +246,7 @@ def test_duplicate_seq_is_acknowledged_but_ignored(store):
     assert post(store, f"/v1/sessions/{SID}/samples", body).status == 200
     retry = post(store, f"/v1/sessions/{SID}/samples", body)
     assert (retry.status, retry.payload) == (200, {"duplicate": True})
-    assert len(store.snapshot(SID)["samples"]) == 1
+    assert len(store.snapshot(PID, SID)["samples"]) == 1
 
 
 def test_gap_is_accepted_and_noted(store):
@@ -210,7 +265,7 @@ def test_reannounce_after_restart_continues_the_session(store):
     assert post(store, f"/v1/sessions/{SID}/samples", {"seq": 40, "samples": [sample(40)]}).status == 404
     assert start(store, seq=41).status == 200
     assert post(store, f"/v1/sessions/{SID}/samples", {"seq": 42, "samples": [sample(40)]}).status == 200
-    assert store.snapshot(SID)["lastSeq"] == 42
+    assert store.snapshot(PID, SID)["lastSeq"] == 42
 
 
 def test_invalid_body(store):
@@ -233,7 +288,7 @@ def test_events_pause_resume_step_lap(store):
     assert store.list_sessions()[0]["state"] == "paused"
     post(store, path, {"seq": 3, "t": "x", "type": "resume"})
     post(store, path, {"seq": 4, "t": "x", "type": "lap", "lap": {"index": 1, "label": "Warm-up"}})
-    snap = store.snapshot(SID)
+    snap = store.snapshot(PID, SID)
     assert snap["state"] == "live"
     assert snap["step"] == {"index": 0, "label": "Warm-up"}
     assert snap["laps"] == [{"index": 1, "label": "Warm-up"}]
@@ -267,7 +322,7 @@ def test_oldest_session_is_evicted(tmp_path, clock, console):
     events = []
     while not q.empty():
         events.append(q.get_nowait())
-    assert ("removed", {"id": "S0"}) in events
+    assert ("removed", {"pairing": PID, "id": "S0"}) in events
 
 
 def test_sample_buffer_is_bounded(tmp_path, clock, console):
@@ -276,7 +331,7 @@ def test_sample_buffer_is_bounded(tmp_path, clock, console):
     AUTH = "Bearer " + pair(store, console).payload["token"]
     start(store)
     post(store, f"/v1/sessions/{SID}/samples", {"seq": 1, "samples": [sample(i, hr=100) for i in range(5)]})
-    snap = store.snapshot(SID)
+    snap = store.snapshot(PID, SID)
     assert [s["elapsed"] for s in snap["samples"]] == [2, 3, 4]
     assert snap["stats"]["metrics"]["hr"]["n"] == 5   # statistics cover the whole session
 
@@ -323,7 +378,7 @@ def test_profile_is_kept_and_drives_time_in_zones(store):
     start(store, profile=PROFILE)
     post(store, f"/v1/sessions/{SID}/samples", {"seq": 1, "samples": [
         sample(1, hr=110, speed=8.0), sample(2, hr=111, speed=12.5), sample(3, hr=200, power=0)]})
-    snap = store.snapshot(SID)
+    snap = store.snapshot(PID, SID)
     assert snap["profile"]["username"] == "alex"
     assert "with profile" in store.feed[-2]["note"]
     hr = snap["stats"]["zones"]["hr"]
@@ -336,12 +391,12 @@ def test_profile_is_kept_and_drives_time_in_zones(store):
 def test_reannounce_without_profile_keeps_it(store):
     start(store, profile=PROFILE)
     start(store, seq=1)
-    assert store.snapshot(SID)["profile"]["username"] == "alex"
+    assert store.snapshot(PID, SID)["profile"]["username"] == "alex"
 
 
 def test_no_profile_no_zones(store):
     start(store)
-    assert store.snapshot(SID)["stats"]["zones"] == {}
+    assert store.snapshot(PID, SID)["stats"]["zones"] == {}
 
 
 def test_rowing_split_zones_count_faster_as_higher(store):
@@ -349,5 +404,5 @@ def test_rowing_split_zones_count_faster_as_higher(store):
     start(store, sport="row", profile=profile)
     # 1800 / 15 km/h = 120 s/500 m: exactly on a bound, so still the lower zone (Z5)
     post(store, f"/v1/sessions/{SID}/samples", {"seq": 1, "samples": [sample(1, speed=15.0), sample(2, speed=10.0)]})
-    seconds = [z["seconds"] for z in store.snapshot(SID)["stats"]["zones"]["speed"]]
+    seconds = [z["seconds"] for z in store.snapshot(PID, SID)["stats"]["zones"]["speed"]]
     assert seconds == [1, 0, 0, 0, 1, 0, 0]

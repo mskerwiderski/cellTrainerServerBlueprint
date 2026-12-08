@@ -4,8 +4,8 @@ How cellTrainer streams a running session to a server the user configured. A rec
 built from this document alone. Reference receiver: this repository (`blueprint/`).
 
 Status: a copy of `docs/live-protocol.md` in the cellTrainer repository, which stays
-authoritative. Implemented in the app and in this receiver, including **pairing** and the
-**`profile` group** (both 2026-12-07).
+authoritative. Implemented in the app and in this receiver, including **pairing**, the
+**`profile` group** and **several pairings per receiver** (all 2026-12-07).
 
 ## Transport
 
@@ -46,19 +46,27 @@ grows by 1 per request — across all request types of that session.
 
 ## Pairing
 
-Exactly **one** app instance may send to a receiver. A static token cannot guarantee that (it can
-be typed into any number of devices), so the receiver hands out its token only through pairing,
-and only to one device at a time.
+Only app instances the receiver's operator paired may send, each with a token of its own. A
+static token cannot guarantee that (it can be typed into any number of devices), so the receiver
+hands out tokens only through pairing. An **app instance** is one user profile on one device
+(`deviceId`): two people sharing an iPad, each with a cellTrainer user of their own, are two app
+instances and pair separately.
 
 1. The receiver's operator opens a **pairing window**. The receiver shows a one-time **code** only
    where the operator is: its console, its own screen. Never on an unauthenticated web page and
    never in a response. An unpaired receiver keeps a window open.
 2. The user enters the code in the app (`K7QD-9M2X`; case, dashes and spaces don't matter, `O`
    counts as `0`, `I` and `L` as `1`). The app sends it to `POST /v1/pair`.
-3. The receiver answers with a fresh random token, closes the window and from then on accepts only
-   that token. It stores only a hash of it.
-4. A new pairing **replaces** the old one. The previously paired app gets `401` and asks the user
-   to pair again. Unpairing works from either side (`DELETE /v1/pair` from the app).
+3. The receiver answers with a fresh random token and closes the window. It stores only a hash of
+   the token.
+4. A receiver may keep **one or several** pairings; that is its choice. The reference receiver
+   keeps several, adds one per pairing window and shows each on a page of its own. A receiver
+   that keeps only one replaces it on every new pairing.
+5. Pairing again with the **same `deviceId`** replaces that instance's pairing, never another's.
+   A replaced token gets `401`; the app then asks the user to pair again.
+6. Sessions belong to the pairing that started them. Requests with one token never reach or
+   change another pairing's sessions.
+7. Unpairing works from either side: `DELETE /v1/pair` ends the calling app's pairing only.
 
 The code: 8 characters of Crockford base32 (`0-9`, `A-Z` without `I L O U`), 40 bits, used once,
 valid for 10 minutes; after 5 wrong codes the window locks until it expires. Receivers on the
@@ -93,12 +101,13 @@ from a list instead of typing the URL. Typing the URL always works; discovery on
 ### `POST /v1/pair` — pairing (no `Authorization`)
 
 ```json
-{ "code": "K7QD9M2X", "deviceId": "3E0C…", "deviceName": "Michael's iPhone",
+{ "code": "K7QD9M2X", "deviceId": "3E0C…", "deviceName": "Michael (iPad)", "userName": "Michael",
   "app": { "version": "2.4", "build": "130" } }
 ```
 
-`deviceId` identifies the app instance (one per device and user profile); `deviceName` is what the
-receiver shows.
+`deviceId` identifies the app instance (one per device and user profile); `deviceName` names the
+instance. `userName` (optional) is the cellTrainer user's profile name, for a receiver that shows
+one page per user; when it is missing, `deviceName` stands in.
 
 | Status | Meaning |
 |---|---|
@@ -112,13 +121,19 @@ The app keeps `token` and `receiverId` and sends the token as `Authorization: Be
 
 ### `DELETE /v1/pair` — unpair
 
-With the token. The receiver forgets the pairing (and, being unpaired, opens a new window).
+With the token. The receiver forgets this app's pairing, and may drop its sessions. Other
+pairings stay. A receiver left without any pairing opens a new window.
 
 ### `GET /v1/ping`
 
-Connection test from the settings screen. Must check the token. Answer `200` with
+Connection test. Must check the token. Answer `200` with
 `{"protocol": 1, "receiverId": "<uuid>", "receiverName": "…"}`. The app checks that
 `receiverId` is the one it paired with.
+
+The app calls it from the settings screen ("Test") and every time the user switches streaming
+on. Streaming is switched on per session: the switch turns itself off when a session ends and
+after the app starts, and turns on only after a successful ping. A `401` here tells the app that
+the receiver no longer knows this pairing; the app forgets it and asks the user to pair again.
 
 ### `POST /v1/sessions` — session start
 

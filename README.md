@@ -4,14 +4,19 @@ A reference receiver for the **cellTrainer Live Protocol v1** ([PROTOCOL.md](PRO
 small live viewer. cellTrainer is an iOS/iPadOS/macOS training app for treadmills, bikes and
 rowers; it can stream a running session to a server the user runs. This repository shows what arrives there and what a receiver has to do with it.
 
-It is a **demo and a starting point**, not a product: sessions live in memory, exactly one app
-can be paired, and the viewer has no login.
+It is a **demo and a starting point**, not a product: sessions live in memory and the viewer has
+no login. Several apps can be paired, for example two people sharing an iPad, and each gets a page
+of its own.
 
 ![Live view](docs/screenshot.jpg)
 
 ## What the viewer shows
 
-- **Live** — which app is paired, state of the session (live, paused, silent, ended), the
+The start page lists the **paired users**, one card each with the state of the latest session,
+and every request. A card opens that user's page (`/u/<pairingId>`), which shows only that user's
+sessions and requests:
+
+- **Live** — the user and their app, state of the session (live, paused, silent, ended), the
   athlete, the current workout step, a tile per metric with its current value, and a chart per
   metric over the session; pauses are shaded.
 - **Statistics** — current, average, minimum and maximum per metric (pace derived for runs),
@@ -41,22 +46,25 @@ python3 tools/simulate.py --url http://127.0.0.1:8000 --code K7QD-9M2X --speedup
 ```
 
 It prints a token for the next runs (`--token …`), so it doesn't need a new code each time.
-`tools/simulate.py --help` lists more options (`--minutes`, `--no-workout`, `--no-pause`,
-`--no-profile`). The simulator is also a client-side example of the protocol: pairing, `seq`
+`tools/simulate.py --help` lists more options (`--user` for the name on its page, `--minutes`,
+`--no-workout`, `--no-pause`, `--no-profile`). The simulator is also a client-side example of the protocol: pairing, `seq`
 across all requests, the same body on a retry, re-announce after `404`, half the batch after
 `413`.
 
 ### Pairing
 
-Exactly one app may stream to the receiver ([PROTOCOL.md, "Pairing"](PROTOCOL.md#pairing)). The
-code appears **only in the console**, never in the viewer, because the viewer has no login. The
-pairing is kept in `state/state.json` (token as a hash only) and survives restarts.
+Each app pairs once ([PROTOCOL.md, "Pairing"](PROTOCOL.md#pairing)). In cellTrainer, an app is one
+user profile on one device: two people sharing an iPad pair separately and stream to separate
+pages. The code appears **only in the console**, never in the viewer, because the viewer has no
+login. The pairings are kept in `state/state.json` (tokens as a hash only) and survive restarts.
 
-- **Pair another app** (a new phone, or the app again after the simulator): restart with
-  `python3 -m blueprint --pair` and enter the new code. The new pairing replaces the old one; the
-  old app is told to pair again.
-- **Unpair** from the app, or stop the receiver and delete `state/state.json`.
+- **Pair another app** (a second user, a new phone, the simulator): restart with
+  `python3 -m blueprint --pair` and enter the new code. The apps paired before stay paired. An app
+  that pairs again replaces only its own pairing; its page keeps its address.
+- **Unpair** from the app: that removes its pairing and its sessions, nothing else. To remove all
+  pairings, stop the receiver and delete `state/state.json`.
 - Five wrong codes lock the window until it expires (ten minutes).
+- A `state.json` of version 0.3 (one pairing) is converted on the first start.
 
 ### Docker
 
@@ -66,8 +74,8 @@ docker compose up -d --build
 docker compose logs blueprint # the pairing code
 ```
 
-The container listens on `127.0.0.1:8000` of the host and keeps the pairing in the volume
-`state`. To pair another app: `PAIR=1 docker compose up -d --force-recreate`, then read the code
+The container listens on `127.0.0.1:8000` of the host and keeps the pairings in the volume
+`state`. To pair one more app: `PAIR=1 docker compose up -d --force-recreate`, then read the code
 from the logs.
 
 ## Connecting cellTrainer
@@ -107,10 +115,10 @@ of its host: behind a prefix, let the proxy strip it (Caddy: `handle_path /live/
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `STATE_DIR` | `./state` (`/data` in Docker) | Where the pairing is kept |
+| `STATE_DIR` | `./state` (`/data` in Docker) | Where the pairings are kept |
 | `RECEIVER_NAME` | `cellTrainer Server Blueprint` | The name the app shows for this receiver |
 | `PUBLIC_URL` | unset | The HTTPS address the app uses. If set, the receiver announces it on the local network (Bonjour) |
-| `PAIR` | unset | `1`: open a pairing window at startup, like `--pair` |
+| `PAIR` | unset | `1`: open a pairing window at startup to add an app, like `--pair` |
 | `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Bind address |
 | `PORT` | `8000` | Port |
 | `LOG_DIR` | unset | If set, every accepted request body is appended to `<LOG_DIR>/<sessionId>.jsonl` |
@@ -122,20 +130,21 @@ of its host: behind a prefix, let the proxy strip it (Caddy: `handle_path /live/
   and zones. Keep it on a private network (tailnet, VPN,
   localhost). If you expose it publicly, put authentication in your proxy in front of everything
   except `/v1/*` (the app authenticates those requests with the token).
-- Only the paired app can write. Its token is random (256 bits), stored as a SHA-256 hash and
-  compared in constant time. The pairing code is single-use, short-lived, rate-limited and only
+- Only paired apps can write, and each only to its own sessions. A token is random (256 bits),
+  stored as a SHA-256 hash and compared in constant time. The pairing code is single-use, short-lived, rate-limited and only
   printed to the console; it is never logged, not even with `LOG_DIR`.
-- Session data stay in memory unless `LOG_DIR` is set; a restart forgets them (the pairing
-  stays).
-- This is a single-user demo. A real service needs a pairing per user, persistence, retention
-  rules and authentication for the viewer.
+- Session data stay in memory unless `LOG_DIR` is set; a restart forgets them (the pairings
+  stay).
+- The user pages are separate, but not private from each other: anyone who reaches the viewer
+  sees every user. A real service needs authentication for the viewer, persistence and retention
+  rules.
 
 ## How it works
 
 | File | Role |
 |---|---|
 | [`blueprint/store.py`](blueprint/store.py) | The protocol, without HTTP: `seq` handling, sessions, statistics and zones, the request feed, live-update fan-out |
-| [`blueprint/pairing.py`](blueprint/pairing.py) | The one paired app: pairing window and code, token check, state file |
+| [`blueprint/pairing.py`](blueprint/pairing.py) | The paired apps: pairing window and code, token check, state file |
 | [`blueprint/discovery.py`](blueprint/discovery.py) | Bonjour announcement through `dns-sd` / `avahi-publish-service` |
 | [`blueprint/server.py`](blueprint/server.py) | HTTP server (standard library): protocol endpoints, viewer API, server-sent events |
 | [`blueprint/web/`](blueprint/web) | The viewer: plain HTML, CSS and JavaScript, charts on `<canvas>` |
@@ -146,7 +155,7 @@ What the receiver does with the protocol's edge cases:
 
 | Situation | Answer | Why |
 |---|---|---|
-| Not paired, or a token of an app that was replaced | `401` | The app stops streaming and asks to pair again |
+| Not paired, or a token the app replaced by pairing again | `401` | The app stops streaming and asks to pair again |
 | Wrong pairing code | `401`; after 5, `429` until the window expires | Guessing a 40-bit code online is hopeless |
 | `seq` already seen | `200`, ignored | It is a retry of a request whose answer got lost |
 | `seq` jumps ahead | `200`, noted | Only a receiver that lost state causes gaps; carry on |
@@ -156,7 +165,7 @@ What the receiver does with the protocol's edge cases:
 | No request for 5 minutes | shown as *silent* | App killed or phone offline; a session may never send `/end` |
 | `resume` after `/end` | session reopens | A stopped session can be continued in the app |
 
-Limits: at most 20 sessions (the oldest is dropped) and 6 hours of samples per session in
+Limits: at most 20 sessions per user (the oldest is dropped) and 6 hours of samples per session in
 memory; statistics always cover the whole session.
 
 ## Development

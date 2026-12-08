@@ -9,9 +9,10 @@ the protocol: one request at a time, `seq` across all requests, the same
     python3 tools/simulate.py --url ... --token TOKEN  # already paired (printed by --code)
     python3 tools/simulate.py ... --speedup 10        # ten simulated seconds per second
     python3 tools/simulate.py ... --minutes 5 --no-workout --no-profile
+    python3 tools/simulate.py ... --code ... --user Alex  # the name on its page
 
-Pairing with --code makes the simulator the one paired app: a cellTrainer
-app paired before has to pair again afterwards.
+Pairing with --code adds the simulator as one more paired app (a user page of
+its own); apps paired before stay paired.
 
 Standard library only. The data are synthetic (an interval run with heart
 rate following the load, and a made-up profile); they belong to nobody.
@@ -107,11 +108,11 @@ def request(url: str, body: dict, token: str | None = None) -> tuple[int, dict]:
         return 0, {}
 
 
-def pair(url: str, code: str) -> str:
+def pair(url: str, code: str, user: str) -> str:
     """POST /v1/pair with the code from the receiver's console; returns the token."""
     status, answer = request(url.rstrip("/") + "/v1/pair",
                              {"code": code, "deviceId": str(uuid.uuid4()).upper(), "deviceName": "Simulator",
-                              "app": {"version": "simulator", "build": "0"}})
+                              "userName": user, "app": {"version": "simulator", "build": "0"}})
     reasons = {401: "wrong or expired code", 403: "no pairing window open (start the receiver with --pair)",
                429: "locked after too many wrong codes", 0: "receiver not reachable"}
     if status != 200:
@@ -129,7 +130,7 @@ def run(args: argparse.Namespace) -> None:
     total = sum(s[1] for s in steps)
     pause_at = total // 2 if args.pause else -1
 
-    client = Client(args.url, args.token or pair(args.url, args.code))
+    client = Client(args.url, args.token or pair(args.url, args.code, args.user))
     session_id = str(uuid.uuid4()).upper()
     start = datetime.now(timezone.utc)
     client.start_body = {
@@ -260,6 +261,7 @@ def main() -> int:
     who = ap.add_mutually_exclusive_group(required=True)
     who.add_argument("--code", help="pairing code from the receiver's console: pair, then stream")
     who.add_argument("--token", help="token from an earlier pairing")
+    ap.add_argument("--user", default="Simulator", help="user name sent with the pairing (default: Simulator)")
     ap.add_argument("--speedup", type=float, default=1.0, help="simulated seconds per real second")
     ap.add_argument("--minutes", type=float, default=0, help="stretch or shrink the workout to this length")
     ap.add_argument("--no-workout", action="store_true", help="free run without steps and laps")

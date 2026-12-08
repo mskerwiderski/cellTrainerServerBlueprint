@@ -9,7 +9,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - state:/data          # the pairing survives rebuilds
+      - state:/data          # the pairings survive rebuilds
 
 volumes:
   state:

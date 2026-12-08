@@ -3,7 +3,8 @@
 Pure logic without HTTP: `Store.handle` takes method, path, Authorization
 header and body bytes and returns a status plus a JSON payload. The HTTP
 server only maps requests onto it, and the tests drive it directly. Who may
-send is decided by the pairing (pairing.py).
+send is decided by the pairing (pairing.py); every session belongs to the
+pairing that started it, and the viewer shows each pairing on its own page.
 
 Everything lives in memory. A restart loses the history, but a running
 session carries on: the app gets a 404 for its next request, re-announces
@@ -22,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from .pairing import Pairing
+from .pairing import Pairing, display_name, pairing_id
 
 PROTOCOL_VERSION = 1
 
@@ -171,8 +172,10 @@ class Stats:
 
 
 class Session:
-    def __init__(self, body: dict, now: float, max_samples: int) -> None:
+    def __init__(self, body: dict, now: float, max_samples: int, device: dict) -> None:
         self.id = str(body["sessionId"])
+        self.pairing_id = device["pairingId"]
+        self.user = display_name(device)
         self.samples: deque[dict] = deque(maxlen=max_samples)
         self.events: deque[dict] = deque(maxlen=1000)
         self.laps: list[dict] = []
@@ -209,7 +212,7 @@ class Session:
     def meta(self, now: float, idle_seconds: float) -> dict:
         last = self.samples[-1] if self.samples else {}
         return {
-            "id": self.id, "startedAt": self.started_at, "timeZone": self.time_zone,
+            "id": self.id, "pairing": self.pairing_id, "user": self.user, "startedAt": self.started_at, "timeZone": self.time_zone,
             "sport": self.sport, "groups": self.groups, "workout": self.workout, "app": self.app,
             "profile": self.profile,
             "state": self.state(now, idle_seconds), "step": self.step,
@@ -220,7 +223,11 @@ class Session:
 
 
 class Store:
-    """All sessions plus the request feed. Thread-safe; one instance per server."""
+    """All sessions plus the request feed. Thread-safe; one instance per server.
+
+    Sessions are keyed by (pairingId, sessionId): one pairing never sees or
+    changes another's sessions. `max_sessions` applies per pairing.
+    """
 
     def __init__(self, pairing: Pairing, *, max_sessions: int = 20, max_samples: int = 6 * 3600,
                  idle_seconds: float = 300, feed_size: int = 200,
@@ -230,7 +237,7 @@ class Store:
         self.max_samples = max_samples
         self.idle_seconds = idle_seconds
         self.clock = clock
-        self.sessions: dict[str, Session] = {}
+        self.sessions: dict[tuple[str, str], Session] = {}
         self.feed: deque[dict] = deque(maxlen=feed_size)
         self._lock = threading.Lock()
         self._listeners: list[queue.Queue] = []
@@ -277,34 +284,41 @@ class Store:
                 body: bytes) -> tuple[Result, dict]:
         if path.endswith("/v1/pair") and method == "POST":
             return self._pair(body)
-        if not self.pairing.authorized(authorization):
-            note = "rejected: not paired" if self.pairing.device is None else "rejected: token of no paired device"
+        device = self.pairing.authorized(authorization)
+        if device is None:
+            note = "rejected: not paired" if not self.pairing.devices else "rejected: token of no paired device"
             return Result(401, {"error": "not paired"}), {"note": note}
+        pid = device["pairingId"]
 
         if method == "GET" and path.endswith("/v1/ping"):
             return Result(200, {"protocol": PROTOCOL_VERSION, "receiverId": self.pairing.receiver_id,
-                                "receiverName": self.pairing.name}), {"kind": "ping", "note": "connection test"}
+                                "receiverName": self.pairing.name}), \
+                {"kind": "ping", "pairing": pid, "note": "connection test"}
         if method == "DELETE" and path.endswith("/v1/pair"):
-            note = self.pairing.unpair()
+            note = self.pairing.unpair(device)
+            for key in [k for k in self.sessions if k[0] == pid]:   # unpaired: the page goes too
+                del self.sessions[key]
+                self._publish("removed", {"pairing": pid, "id": key[1]})
             self._publish("pairing", self.pairing.status())
-            return Result(200, {}), {"kind": "unpair", "note": note}
+            return Result(200, {}), {"kind": "unpair", "pairing": pid, "note": note}
         if method != "POST":
-            return Result(404, {"error": "not found"}), {"note": "unknown endpoint"}
+            return Result(404, {"error": "not found"}), {"pairing": pid, "note": "unknown endpoint"}
 
         if path.endswith("/v1/sessions"):
             kind, session_id = "start", None
         elif m := SESSION_PATH.search(path):
             kind, session_id = m.group(2), m.group(1)
         else:
-            return Result(404, {"error": "not found"}), {"note": "unknown endpoint"}
+            return Result(404, {"error": "not found"}), {"pairing": pid, "note": "unknown endpoint"}
 
         try:
             payload = json.loads(body or b"null")
             seq = int(payload["seq"])
         except (ValueError, KeyError, TypeError):
-            return Result(400, {"error": "invalid JSON or missing seq"}), {"kind": kind, "note": "invalid body"}
+            return Result(400, {"error": "invalid JSON or missing seq"}), \
+                {"kind": kind, "pairing": pid, "note": "invalid body"}
 
-        record: dict = {"kind": kind, "seq": seq, "body": _preview(kind, payload)}
+        record: dict = {"kind": kind, "pairing": pid, "seq": seq, "body": _preview(kind, payload)}
         now = self.clock()
 
         if kind == "start":
@@ -313,7 +327,7 @@ class Store:
                 record["note"] = "missing sessionId"
                 return Result(400, {"error": "missing sessionId"}), record
         record["session"] = session_id
-        session = self.sessions.get(session_id)
+        session = self.sessions.get((pid, session_id))
 
         if session is None and kind != "start":
             record["note"] = "unknown session: the app will re-announce it"
@@ -325,7 +339,7 @@ class Store:
 
         gap = session is not None and seq > session.last_seq + 1
         if session is None:
-            session = self._new_session(payload, now)
+            session = self._new_session(payload, now, device)
             record["note"] = f"new session, sport {session.sport}, groups {', '.join(session.groups)}"
             if session.profile:
                 record["note"] += ", with profile"
@@ -346,19 +360,22 @@ class Store:
         except ValueError:
             return Result(400, {"error": "invalid JSON"}), {"kind": "pair", "note": "invalid body"}
         outcome = self.pairing.pair(payload)
-        if outcome.status == 200:
-            self._publish("pairing", self.pairing.status())
         # The feed shows who tried to pair, never the code or the token.
-        preview = {k: payload.get(k) for k in ("deviceId", "deviceName", "app") if k in payload}
-        return Result(outcome.status, outcome.payload), {"kind": "pair", "body": preview, "note": outcome.note}
+        preview = {k: payload.get(k) for k in ("deviceId", "deviceName", "userName", "app") if k in payload}
+        record = {"kind": "pair", "body": preview, "note": outcome.note}
+        if outcome.status == 200:
+            record["pairing"] = pairing_id(str(payload["deviceId"]))
+            self._publish("pairing", self.pairing.status())
+        return Result(outcome.status, outcome.payload), record
 
-    def _new_session(self, payload: dict, now: float) -> Session:
-        session = Session(payload, now, self.max_samples)
-        self.sessions[session.id] = session
-        while len(self.sessions) > self.max_sessions:
-            oldest = next(iter(self.sessions))
-            del self.sessions[oldest]
-            self._publish("removed", {"id": oldest})
+    def _new_session(self, payload: dict, now: float, device: dict) -> Session:
+        session = Session(payload, now, self.max_samples, device)
+        pid = session.pairing_id
+        self.sessions[(pid, session.id)] = session
+        own = [k for k in self.sessions if k[0] == pid]
+        for key in own[:max(0, len(own) - self.max_sessions)]:
+            del self.sessions[key]
+            self._publish("removed", {"pairing": pid, "id": key[1]})
         return session
 
     def _on_start(self, session: Session, payload: dict) -> str:
@@ -370,7 +387,8 @@ class Store:
         for sample in samples:
             session.samples.append(sample)
             session.stats.add(sample)
-        self._publish("samples", {"id": session.id, "samples": samples, "stats": session.stats.to_dict()})
+        self._publish("samples", {"pairing": session.pairing_id, "id": session.id, "samples": samples,
+                                  "stats": session.stats.to_dict()})
         unknown = sorted({k for s in samples for k in s} - KNOWN_SAMPLE_KEYS)
         note = f"{len(samples)} sample{'s' if len(samples) != 1 else ''}"
         return note + (f", unknown keys {unknown}" if unknown else "")
@@ -388,7 +406,7 @@ class Store:
             session.laps.append(payload["lap"])
         event = {k: v for k, v in payload.items() if k != "seq"}
         session.events.append(event)
-        self._publish("event", {"id": session.id, "event": event})
+        self._publish("event", {"pairing": session.pairing_id, "id": session.id, "event": event})
         return f"event {kind}"
 
     def _on_end(self, session: Session, payload: dict) -> str:
@@ -400,14 +418,16 @@ class Store:
 
     # ---- viewer ----
 
-    def list_sessions(self) -> list[dict]:
+    def list_sessions(self, pid: str | None = None) -> list[dict]:
+        """Newest first; all pairings, or only `pid`'s."""
         with self._lock:
             now = self.clock()
-            return [s.meta(now, self.idle_seconds) for s in reversed(self.sessions.values())]
+            return [s.meta(now, self.idle_seconds) for s in reversed(self.sessions.values())
+                    if pid is None or s.pairing_id == pid]
 
-    def snapshot(self, session_id: str) -> dict | None:
+    def snapshot(self, pid: str, session_id: str) -> dict | None:
         with self._lock:
-            s = self.sessions.get(session_id)
+            s = self.sessions.get((pid, session_id))
             if s is None:
                 return None
             return {**s.meta(self.clock(), self.idle_seconds), "samples": list(s.samples),
@@ -417,9 +437,9 @@ class Store:
         with self._lock:
             return self.pairing.status()
 
-    def recent_feed(self) -> list[dict]:
+    def recent_feed(self, pid: str | None = None) -> list[dict]:
         with self._lock:
-            return list(self.feed)
+            return [r for r in self.feed if pid is None or r.get("pairing") == pid]
 
 
 def _preview(kind: str, payload: dict) -> dict:

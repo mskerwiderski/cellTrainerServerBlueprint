@@ -1,6 +1,13 @@
 /* cellTrainer Live viewer: initial state from /api/*, live updates over
-   server-sent events (/api/stream). Plain JavaScript, no dependencies. */
+   server-sent events (/api/stream). Plain JavaScript, no dependencies.
+
+   Two modes, chosen by the address: "/" is the overview (one card per paired
+   user, all requests), "/u/<pairingId>" is one user's page with only that
+   user's sessions and requests. */
 "use strict";
+
+const SCOPE = (location.pathname.match(/^\/u\/([0-9a-f]{12})\/?$/) || [])[1] || null;
+const QUERY = SCOPE ? `?pairing=${SCOPE}` : "";
 
 // Sample keys shown as tiles, charts and statistics rows (protocol v1 units).
 const METRICS = [
@@ -43,6 +50,7 @@ const app = {
   renderQueued: false,
   scrolled: false,        // initial jump to the #anchor done
   pairing: null,          // /api/pairing: who may send (never the code)
+  user: null,             // on a user's page: that pairing from app.pairing.pairings
 };
 
 const $ = (id) => document.getElementById(id);
@@ -66,6 +74,10 @@ function pace(kmh) {
 function clock(iso) {
   const t = iso ? new Date(iso) : null;
   return t && !isNaN(t) ? t.toLocaleTimeString([], { hour12: false }) : "–";
+}
+function day(iso) {
+  const t = iso ? new Date(iso) : null;
+  return t && !isNaN(t) ? t.toLocaleDateString() : "–";
 }
 function unitOf(m, meta) {
   return m.key === "cadence" ? CADENCE_UNIT[meta?.sport] || "spm" : m.unit;
@@ -95,9 +107,10 @@ function putSession(m, fresh) {
   app.seenAt.set(m.id, fresh ? Date.now() : Date.now() - (m.idleFor || 0) * 1000);
 }
 
-function newestId() {
+function newestId(pairing) {
   let id = null;
   for (const m of app.sessions.values()) {
+    if (pairing && m.pairing !== pairing) continue;
     if (!id || (m.startedAt || "") >= (app.sessions.get(id).startedAt || "")) id = m.id;
   }
   return id;
@@ -114,7 +127,7 @@ async function loadAll() {
   app.loading = true;
   try {
     const [list, feed, pairing] = await Promise.all(
-      [getJSON("/api/sessions"), getJSON("/api/feed"), getJSON("/api/pairing")]);
+      [getJSON(`/api/sessions${QUERY}`), getJSON(`/api/feed${QUERY}`), getJSON("/api/pairing")]);
     app.idle = list.idleSeconds || app.idle;
     app.pairing = pairing;
     renderPairing();
@@ -123,7 +136,7 @@ async function loadAll() {
     app.feed = [];
     app.feedKeys.clear();
     for (const rec of feed.feed) addFeed(rec);
-    if (!app.current || !app.sessions.has(app.current) || app.follow) app.current = newestId();
+    if (SCOPE && (!app.current || !app.sessions.has(app.current) || app.follow)) app.current = newestId();
     await loadSnapshot();
   } finally {
     app.loading = false;
@@ -131,15 +144,16 @@ async function loadAll() {
   const pending = app.buffer.splice(0);
   for (const [type, data] of pending) handle(type, data);
   renderFeed();
+  if (!SCOPE) renderUsers();
   renderPicker();
   scheduleRender();
 }
 
 async function loadSnapshot() {
   app.data = null;
-  if (!app.current) return;
+  if (!SCOPE || !app.current) return;
   try {
-    const snap = await getJSON(`/api/sessions/${encodeURIComponent(app.current)}`);
+    const snap = await getJSON(`/api/sessions/${SCOPE}/${encodeURIComponent(app.current)}`);
     const { samples, events, laps, stats, ...rest } = snap;
     putSession({ ...rest, samples: samples.length }, false);
     app.data = { samples, events, laps, stats };
@@ -186,6 +200,8 @@ function connect() {
 }
 
 function handle(type, data) {
+  if (SCOPE && type !== "pairing" && data.pairing !== SCOPE) return;   // another user's
+  if (!SCOPE) return handleOverview(type, data);
   switch (type) {
     case "feed":
       if (addFeed(data)) renderFeedRow(data, true);
@@ -233,6 +249,31 @@ function handle(type, data) {
   }
 }
 
+/** The overview keeps every session's metadata, for the latest one per user. */
+function handleOverview(type, data) {
+  switch (type) {
+    case "feed":
+      if (addFeed(data)) renderFeedRow(data, true);
+      return;
+    case "session":
+      putSession(data, true);
+      break;
+    case "samples":
+      app.seenAt.set(data.id, Date.now());
+      break;
+    case "pairing":
+      app.pairing = data;
+      renderPairing();
+      return;
+    case "removed":
+      app.sessions.delete(data.id);
+      break;
+    default:
+      return;
+  }
+  renderUsers();
+}
+
 function addFeed(rec) {
   const key = `${rec.t}|${rec.method}|${rec.path}|${rec.status}`;
   if (app.feedKeys.has(key)) return false;
@@ -272,14 +313,52 @@ function render() {
 function renderPairing() {
   const p = app.pairing;
   if (!p) return;
-  const el = $("pairing");
-  if (p.paired) {
-    el.innerHTML = `Paired with <strong>${esc(p.deviceName)}</strong> since ${esc(clock(p.pairedAt))}` +
-      (p.window === "open" ? " · pairing window open: a new app would replace it (code in the server console)" : "");
-  } else if (p.window === "locked") {
-    el.innerHTML = `<span class="error">Not paired · locked after too many wrong codes until ${esc(clock(p.windowExpires))}</span>`;
+  if (SCOPE) return renderUserHeader(p);
+  const el = $("pairing-all");
+  const n = p.pairings.length;
+  const paired = n ? `${n} app${n === 1 ? "" : "s"} paired` : `<span class="warn-text">No app paired</span>`;
+  if (p.window === "locked") {
+    el.innerHTML = `${paired} · <span class="error">pairing locked after too many wrong codes until ` +
+      `${esc(clock(p.windowExpires))}</span>`;
+  } else if (p.window === "open") {
+    el.innerHTML = `${paired} · pairing window open until ${esc(clock(p.windowExpires))}: ` +
+      `the code in the server console pairs ${n ? "another" : "an"} app`;
   } else {
-    el.innerHTML = `<span class="warn-text">Not paired</span> · the pairing code is in the server console`;
+    el.innerHTML = `${paired} · to pair another app, start the server with <code>--pair</code> (or <code>PAIR=1</code>)`;
+  }
+  renderUsers();
+}
+
+function renderUserHeader(p) {
+  app.user = p.pairings.find((u) => u.id === SCOPE) || null;
+  const u = app.user;
+  $("live-title").textContent = u ? u.name : "Live session";
+  document.title = u ? `${u.name} · cellTrainer Live` : "cellTrainer Live";
+  $("pairing").innerHTML = u
+    ? `${esc(u.deviceName || "")} · paired since ${esc(day(u.pairedAt))} · <a href="/">all users</a>`
+    : `<span class="warn-text">This app is not paired (any more).</span> <a href="/">All users</a>`;
+}
+
+function renderUsers() {
+  const list = app.pairing?.pairings || [];
+  $("users-empty").hidden = list.length > 0;
+  const html = list.map((u) => {
+    const m = app.sessions.get(newestId(u.id));
+    const st = m ? stateOf(m) : null;
+    const what = m
+      ? [SPORT[m.sport] || m.sport || "Session", m.workout?.name, `started ${clock(m.startedAt)}`, dur(m.elapsed)]
+        .filter(Boolean).map(esc).join(" · ")
+      : "No session yet";
+    return `<a class="card" href="/u/${esc(u.id)}">` +
+      `<div class="user-head"><strong>${esc(u.name)}</strong>` +
+      (st ? `<span class="state ${st}"><span class="dot"></span>${st}</span>` : "") + `</div>` +
+      `<div class="muted small">${what}</div>` +
+      `<div class="muted small">${esc(u.deviceName || "")} · paired ${esc(day(u.pairedAt))}</div></a>`;
+  }).join("");
+  const el = $("user-cards");
+  if (html !== el.dataset.html) {
+    el.innerHTML = html;
+    el.dataset.html = html;
   }
 }
 
@@ -669,5 +748,11 @@ function updateFeedMeta() {
 $("session-picker").addEventListener("change", (e) => select(e.target.value, true));
 window.addEventListener("resize", scheduleRender);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", scheduleRender);
-setInterval(() => { if (meta()) { renderStatus(meta()); renderPicker(); } }, 1000);
+setInterval(() => {
+  if (!SCOPE) renderUsers();
+  else if (meta()) { renderStatus(meta()); renderPicker(); }
+}, 1000);
+$("users").hidden = !!SCOPE;
+$("live").hidden = !SCOPE;
+for (const el of document.querySelectorAll("[data-mode]")) el.hidden = el.dataset.mode !== (SCOPE ? "user" : "overview");
 connect();

@@ -30,27 +30,42 @@
       </svg>
       cellTrainer Live</a>
     <nav>
-      <a class="nav-link" href="#live">Live</a>
-      <a class="nav-link" href="#stats">Statistics</a>
+      <a class="nav-link" href="#users" data-mode="overview">Users</a>
+      <a class="nav-link" href="/" data-mode="user">All users</a>
+      <a class="nav-link" href="#live" data-mode="user">Live</a>
+      <a class="nav-link" href="#stats" data-mode="user">Statistics</a>
       <a class="nav-link" href="#feed">Requests <span class="nav-count soft" id="feed-count" hidden></span></a>
       <span class="conn" id="conn" title="Connection to this server">connecting…</span>
     </nav>
   </header>
 
   <main>
-    <section id="live">
+    <section id="users" hidden>
+      <h1>Users</h1>
+      <p class="muted small pairing" id="pairing-all"></p>
+      <div class="users" id="user-cards"></div>
+
+      <div class="card empty" id="users-empty" hidden>
+        <p><strong>No app paired yet.</strong></p>
+        <p class="muted">In cellTrainer, open <em>Settings → Platforms → Live Streaming</em>, pair with
+          this server's HTTPS address and the code from the server console, switch on
+          <em>Stream session live</em> and start a session. Each user who pairs gets a page of their own here.
+          Or let the simulator pair with that code and stream a made-up run:</p>
+        <pre><code>python3 tools/simulate.py --url http://127.0.0.1:8000 --code XXXX-XXXX --speedup 10</code></pre>
+      </div>
+    </section>
+
+    <section id="live" hidden>
       <div class="tablehead">
-        <h1>Live session</h1>
+        <h1 id="live-title">Live session</h1>
         <select id="session-picker" aria-label="Session" hidden></select>
       </div>
       <p class="muted small pairing" id="pairing"></p>
 
       <div class="card empty" id="empty">
         <p><strong>No session yet.</strong></p>
-        <p class="muted">In cellTrainer, open <em>Settings → Platforms → Live Streaming</em>, pair with
-          this server's HTTPS address and the code from the server console, and start a session. Or let the
-          simulator pair with that code and stream a made-up run:</p>
-        <pre><code>python3 tools/simulate.py --url http://127.0.0.1:8000 --code XXXX-XXXX --speedup 10</code></pre>
+        <p class="muted">In cellTrainer, switch on <em>Settings → Platforms → Live Streaming →
+          Stream session live</em> and start a session. The switch turns itself off after every session.</p>
       </div>
 
       <div id="session" hidden>
@@ -124,8 +139,9 @@
   </main>
 
   <nav class="tabbar-bottom" aria-label="Main navigation">
-    <a class="tab" href="#live"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></g></svg><span>Live</span></a>
-    <a class="tab" href="#stats"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V11M12 20V4M19 20v-6"/></g></svg><span>Statistics</span></a>
+    <a class="tab" href="#users" data-mode="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></g></svg><span>Users</span></a>
+    <a class="tab" href="#live" data-mode="user"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></g></svg><span>Live</span></a>
+    <a class="tab" href="#stats" data-mode="user"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V11M12 20V4M19 20v-6"/></g></svg><span>Statistics</span></a>
     <a class="tab" href="#feed"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></g></svg><span>Requests</span></a>
   </nav>
 

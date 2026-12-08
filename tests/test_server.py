@@ -5,11 +5,12 @@ import threading
 import pytest
 
 from blueprint import __version__
-from blueprint.pairing import Pairing
+from blueprint.pairing import Pairing, pairing_id
 from blueprint.server import make_server
 from blueprint.store import Store
 
 SID = "SESSION-1"
+PID = pairing_id("D1")
 TOKEN = ""
 
 
@@ -75,11 +76,16 @@ def test_session_flow_and_viewer_api(paired):
     listing = json.loads(raw)
     assert status == 200 and listing["sessions"][0]["id"] == SID
 
-    status, raw = request(server, "GET", f"/api/sessions/{SID}", token=None)
-    assert status == 200 and json.loads(raw)["stats"]["metrics"]["hr"]["last"] == 120
-    assert request(server, "GET", "/api/sessions/nope", token=None)[0] == 404
+    assert listing["sessions"][0]["pairing"] == PID
+    other = json.loads(request(server, "GET", "/api/sessions?pairing=000000000000", token=None)[1])
+    assert other["sessions"] == []
 
-    feed = json.loads(request(server, "GET", "/api/feed", token=None)[1])["feed"]
+    status, raw = request(server, "GET", f"/api/sessions/{PID}/{SID}", token=None)
+    assert status == 200 and json.loads(raw)["stats"]["metrics"]["hr"]["last"] == 120
+    assert request(server, "GET", f"/api/sessions/{PID}/nope", token=None)[0] == 404
+    assert request(server, "GET", f"/api/sessions/{SID}", token=None)[0] == 404
+
+    feed = json.loads(request(server, "GET", f"/api/feed?pairing={PID}", token=None)[1])["feed"]
     assert [r["kind"] for r in feed] == ["pair", "start", "samples"]
 
 
@@ -102,6 +108,8 @@ def test_pages_and_static_files(server):
     for path in ("/app.js", "/app.css", "/ui/tokens.css", "/site.webmanifest", "/icon-192.png"):
         assert request(server, "GET", path, token=None)[0] == 200, path
     assert request(server, "GET", "/healthz", token=None)[0] == 200
+    assert request(server, "GET", "/u/0123456789ab", token=None)[0] == 200      # a user's page
+    assert request(server, "GET", "/u/nope", token=None)[0] == 404
     assert request(server, "GET", "/nope", token=None)[0] == 404
     assert request(server, "GET", "/../server.py", token=None)[0] == 404
 

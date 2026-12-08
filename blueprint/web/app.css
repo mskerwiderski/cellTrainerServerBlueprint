@@ -43,6 +43,14 @@ section > h2 { margin-top:0; }
 .conn.ok { color:var(--ok); }
 .conn.bad { color:var(--danger); }
 
+/* overview: one card per paired user */
+.users { display:grid; grid-template-columns:repeat(auto-fill, minmax(17rem, 1fr)); gap:var(--sp-4);
+         margin-bottom:var(--sp-4); }
+.users > .card { margin:0; display:flex; flex-direction:column; gap:.35rem; color:inherit; text-decoration:none; }
+.users > .card:hover { border-color:var(--accent-line); }
+.user-head { display:flex; align-items:center; justify-content:space-between; gap:.6rem; }
+.user-head strong { font-size:1.05rem; }
+
 /* session picker next to the heading */
 .tablehead select { max-width:26rem; }
 
