@@ -56,7 +56,10 @@ across all requests, the same body on a retry, re-announce after `404`, half the
 Each app pairs once ([PROTOCOL.md, "Pairing"](PROTOCOL.md#pairing)). In cellTrainer, an app is one
 user profile on one device: two people sharing an iPad pair separately and stream to separate
 pages. The code appears **only in the console**, never in the viewer, because the viewer has no
-login. The pairings are kept in `state/state.json` (tokens as a hash only) and survive restarts.
+login. When the receiver knows the address the app uses (LAN mode or `PUBLIC_URL`), the console
+also shows a **QR code**: scan it with the camera of the iPhone or iPad that runs cellTrainer, and
+cellTrainer opens a pairing sheet with address and code filled in; one tap on **Pair**. Each
+device scans for itself (the link opens on the device that scanned it). The pairings are kept in `state/state.json` (tokens as a hash only) and survive restarts.
 
 - **Pair another app** (a second user, a new phone, the simulator): restart with
   `python3 -m blueprint --pair` and enter the new code. The apps paired before stay paired. An app
@@ -75,12 +78,42 @@ docker compose logs blueprint # the pairing code
 ```
 
 The container listens on `127.0.0.1:8000` of the host and keeps the pairings in the volume
-`state`. To pair one more app: `PAIR=1 docker compose up -d --force-recreate`, then read the code
+`state`. For LAN mode set `LAN=tls` or `LAN=http` and `LAN_HOST=<host>.local` in `.env` and publish
+the port on the LAN (`"8000:8000"` in `docker-compose.yml`); Bonjour usually does not reach out
+of a container, so the app gets the address typed in (or from the QR code). To pair one more app: `PAIR=1 docker compose up -d --force-recreate`, then read the code
 from the logs.
 
 ## Connecting cellTrainer
 
-The app only talks **HTTPS** (App Transport Security), so the receiver needs a TLS front:
+Three ways, by where the app and the receiver are:
+
+| Mode | Start | The app uses | Pairing code |
+|---|---|---|---|
+| **LAN, encrypted** | `LAN=tls python3 -m blueprint` | `https://<host>.local:8000`, self-signed certificate, pinned | 20 characters |
+| **LAN, not encrypted** | `LAN=http python3 -m blueprint` | `http://<host>.local:8000` | 8 characters |
+| **Behind a TLS front** (Tailscale, proxy) | `python3 -m blueprint` | `https://…` with a public certificate | 8 characters |
+
+### On the local network (no Tailscale, no proxy)
+
+`LAN=tls` (or `--lan tls`) binds all interfaces, serves HTTPS with a **self-signed certificate**
+it creates once in `state/tls/` (needs the `openssl` command), and announces
+`https://<this Mac>.local:8000` via Bonjour. The pairing code then has 20 characters
+(`K7QD-9M2X-H3TA-W8RN-C4FZ`): the first 8 are the secret, the last 12 a prefix of the
+certificate's SHA-256. cellTrainer checks that prefix while pairing and from then on accepts only
+that certificate, so another device on the network cannot pose as the receiver. Keep `state/tls/`:
+a new certificate means pairing again. The browser warns once about the self-signed certificate
+when you open the viewer.
+
+`LAN=http` does the same without encryption: health data and the token travel **in clear text**
+through your network, and the app says so. cellTrainer accepts `http://` only for `.local` names
+and private IP addresses.
+
+`LAN_HOST` overrides the `.local` name (default: this machine's Bonjour name). Tailscale works
+alongside LAN mode with `tailscale serve --bg https+insecure://localhost:8000`.
+
+### Behind a TLS front
+
+Without `LAN`, the receiver listens on `127.0.0.1` in plain HTTP and needs a TLS front:
 
 - **Tailscale**: `tailscale serve --bg 8000` publishes it as `https://<machine>.<tailnet>.ts.net`
   inside your tailnet. The iPhone or iPad needs to be in the tailnet too.
@@ -117,9 +150,11 @@ of its host: behind a prefix, let the proxy strip it (Caddy: `handle_path /live/
 |---|---|---|
 | `STATE_DIR` | `./state` (`/data` in Docker) | Where the pairings are kept |
 | `RECEIVER_NAME` | `cellTrainer Server Blueprint` | The name the app shows for this receiver |
-| `PUBLIC_URL` | unset | The HTTPS address the app uses. If set, the receiver announces it on the local network (Bonjour) |
+| `PUBLIC_URL` | unset | The HTTPS address the app uses. If set, the receiver announces it on the local network (Bonjour) and shows a pairing QR code. LAN mode sets it itself |
 | `PAIR` | unset | `1`: open a pairing window at startup to add an app, like `--pair` |
-| `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Bind address |
+| `LAN` | unset | `tls` or `http`: serve the local network directly (see "On the local network"); also `--lan` |
+| `LAN_HOST` | this machine's Bonjour name | The `.local` name announced and put in the QR code in LAN mode |
+| `HOST` | `127.0.0.1` (`0.0.0.0` in Docker and LAN mode) | Bind address |
 | `PORT` | `8000` | Port |
 | `LOG_DIR` | unset | If set, every accepted request body is appended to `<LOG_DIR>/<sessionId>.jsonl` |
 
@@ -128,11 +163,15 @@ of its host: behind a prefix, let the proxy strip it (Caddy: `handle_path /live/
 - **The viewer has no login, on purpose.** Whoever can reach it sees the streamed data — heart
   rate, HRV, glucose and the like are health data, and the profile adds name, birth date, weight
   and zones. Keep it on a private network (tailnet, VPN,
-  localhost). If you expose it publicly, put authentication in your proxy in front of everything
+  localhost, your home LAN). If you expose it publicly, put authentication in your proxy in front of everything
   except `/v1/*` (the app authenticates those requests with the token).
 - Only paired apps can write, and each only to its own sessions. A token is random (256 bits),
   stored as a SHA-256 hash and compared in constant time. The pairing code is single-use, short-lived, rate-limited and only
   printed to the console; it is never logged, not even with `LOG_DIR`.
+- **LAN modes:** `LAN=tls` encrypts and the app pins the certificate it learned from the code;
+  the private key stays in `state/tls/key.pem` (mode 600). `LAN=http` encrypts nothing: anyone on
+  the network can read the data and the token, and could stream in that app's name. Use it only
+  on a network you trust.
 - Session data stay in memory unless `LOG_DIR` is set; a restart forgets them (the pairings
   stay).
 - The user pages are separate, but not private from each other: anyone who reaches the viewer
@@ -146,6 +185,8 @@ of its host: behind a prefix, let the proxy strip it (Caddy: `handle_path /live/
 | [`blueprint/store.py`](blueprint/store.py) | The protocol, without HTTP: `seq` handling, sessions, statistics and zones, the request feed, live-update fan-out |
 | [`blueprint/pairing.py`](blueprint/pairing.py) | The paired apps: pairing window and code, token check, state file |
 | [`blueprint/discovery.py`](blueprint/discovery.py) | Bonjour announcement through `dns-sd` / `avahi-publish-service` |
+| [`blueprint/tls.py`](blueprint/tls.py) | LAN mode: the self-signed certificate (via `openssl`), its fingerprint, the TLS context |
+| [`blueprint/qr.py`](blueprint/qr.py) | The pairing QR code in the console ([`vendor/qrcodegen.py`](blueprint/vendor/qrcodegen.py), Project Nayuki, MIT) |
 | [`blueprint/server.py`](blueprint/server.py) | HTTP server (standard library): protocol endpoints, viewer API, server-sent events |
 | [`blueprint/web/`](blueprint/web) | The viewer: plain HTML, CSS and JavaScript, charts on `<canvas>` |
 | [`tools/simulate.py`](tools/simulate.py) | Synthetic session streamed like the app does |

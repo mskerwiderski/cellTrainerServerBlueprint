@@ -9,6 +9,11 @@ its own, so two people sharing an iPad can both stream here. Pairing again
 with the same `deviceId` replaces only that app's pairing; the old token
 then gets 401.
 
+In LAN mode with TLS the receiver's certificate is self-signed; the code
+then carries 12 more characters, a prefix of the certificate's SHA-256,
+which the app checks before it trusts the connection. The receiver only
+checks the first 8 (the secret); the rest is public anyway.
+
 The receiver keeps only the SHA-256 of each token. Pairings and receiver ID
 live in `<state_dir>/state.json` and survive a restart.
 """
@@ -25,10 +30,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
+from urllib.parse import quote, urlencode
 
 # Crockford base32: no I, L, O, U, so codes read aloud and typed without mix-ups.
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 CODE_LENGTH = 8                 # 40 bits
+FINGERPRINT_LENGTH = 12         # 60 bits of the certificate hash, LAN mode with TLS only
 WINDOW_SECONDS = 600            # a code is valid for ten minutes
 MAX_ATTEMPTS = 5                # wrong codes per window, then the window locks
 
@@ -44,7 +51,19 @@ def normalize(code: str) -> str:
 
 
 def display(code: str) -> str:
-    return f"{code[:4]}-{code[4:]}"
+    return "-".join(code[i:i + 4] for i in range(0, len(code), 4))
+
+
+def fingerprint_code(sha256_hex: str) -> str:
+    """The first 60 bits of the certificate hash in the code alphabet, most significant first."""
+    bits = int(sha256_hex[:16], 16) >> 4          # 64 bits → 60
+    return "".join(ALPHABET[(bits >> (5 * i)) & 31] for i in reversed(range(FINGERPRINT_LENGTH)))
+
+
+def pairing_link(base_url: str, code: str, name: str) -> str:
+    """What the QR code holds: opens cellTrainer's pairing sheet with everything filled in."""
+    query = urlencode({"url": base_url, "code": code, "name": name}, quote_via=quote)
+    return f"celltrainer://live/pair?{query}"
 
 
 def _iso(epoch: float) -> str:
@@ -76,9 +95,15 @@ class Pairing:
 
     def __init__(self, state_dir: Path, *, name: str = "cellTrainer Server Blueprint",
                  announce: Callable[[str], None] = print,
-                 clock: Callable[[], float] | None = None) -> None:
+                 clock: Callable[[], float] | None = None,
+                 fingerprint: str | None = None, link_url: str | None = None,
+                 render_qr: Callable[[str], str] | None = None) -> None:
         self.path = Path(state_dir) / "state.json"
         self.name = name
+        # LAN mode with TLS: the code carries this prefix of the certificate hash.
+        self.fingerprint = fingerprint_code(fingerprint) if fingerprint else ""
+        self.link_url = link_url          # the base URL the app uses, for the QR code
+        self.render_qr = render_qr
         self.announce = announce
         self.clock = clock or time.time
         state = self._load()
@@ -116,8 +141,15 @@ class Pairing:
         self.expires = self.clock() + WINDOW_SECONDS
         self.failures = 0
         minutes = WINDOW_SECONDS // 60
-        self.announce(f"Pairing code: {display(self.code)}  (valid {minutes} minutes; "
+        full = self.code + self.fingerprint
+        self.announce(f"Pairing code: {display(full)}  (valid {minutes} minutes; "
                       f"enter it in cellTrainer under Settings → Platforms → Live Streaming)")
+        if self.link_url:
+            link = pairing_link(self.link_url, full, self.name)
+            if self.render_qr:
+                self.announce("Or scan this with the camera of the iPhone or iPad that runs cellTrainer:")
+                self.announce(self.render_qr(link))
+            self.announce(f"Pairing link: {link}")
 
     def _window_state(self) -> str:
         """open, locked (too many wrong codes), or closed."""
@@ -144,7 +176,8 @@ class Pairing:
         if state == "locked":
             return Outcome(429, {"error": "too many wrong codes"},
                            "pairing attempt while locked after too many wrong codes")
-        if not hmac.compare_digest(normalize(code).encode(), self.code.encode()):
+        # Only the secret part counts; an app may send the whole code.
+        if not hmac.compare_digest(normalize(code)[:CODE_LENGTH].encode(), self.code.encode()):
             self.failures += 1
             left = MAX_ATTEMPTS - self.failures
             return Outcome(401, {"error": "wrong or expired code"},

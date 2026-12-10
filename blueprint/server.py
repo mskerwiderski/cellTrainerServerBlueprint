@@ -6,14 +6,20 @@ Standard library only. Configuration through the environment:
     RECEIVER_NAME  name the app shows for this receiver
     PUBLIC_URL     optional https address the app uses; with it, the receiver
                    announces itself on the local network (Bonjour)
-    HOST           bind address, default 127.0.0.1
+    LAN            `tls` or `http`: serve the local network directly, without a
+                   TLS front. `tls` uses a self-signed certificate (the pairing
+                   code then carries its fingerprint), `http` sends in clear
+                   text. Binds 0.0.0.0 and announces https|http://<host>.local:PORT
+    LAN_HOST       the .local name for LAN mode, default this machine's
+    HOST           bind address, default 127.0.0.1 (0.0.0.0 in LAN mode)
     PORT           default 8000
     LOG_DIR        optional: append every accepted request body to
                    <LOG_DIR>/<sessionId>.jsonl, to see exactly what arrived
 
 `--pair` (or PAIR=1) opens a pairing window even when apps are already
 paired, to add another one; an unpaired receiver always has one. The code
-appears in this console only.
+appears in this console only, also as a QR code the phone's camera reads
+when the receiver knows its URL (LAN mode or PUBLIC_URL).
 
 The viewer's start page lists the paired users; each has a page of its own
 at /u/<pairingId> with only that user's sessions and requests.
@@ -30,13 +36,16 @@ import os
 import queue
 import re
 import signal
+import socket
+import ssl
+import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__
+from . import __version__, qr, tls
 from .discovery import announce
 from .pairing import Pairing, display_name
 from .store import Store
@@ -175,29 +184,72 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True   # open event streams must not block shutdown
 
+    def handle_error(self, request, client_address):
+        # A browser that refuses the self-signed certificate, a client that hangs up mid-handshake:
+        # not worth a traceback.
+        if isinstance(sys.exc_info()[1], (ssl.SSLError, ConnectionResetError, BrokenPipeError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
-def make_server(store: Store, host: str, port: int, log_dir: Path | None = None) -> Server:
+
+def make_server(store: Store, host: str, port: int, log_dir: Path | None = None,
+                context: ssl.SSLContext | None = None) -> Server:
     handler = type("BoundHandler", (Handler,), {"store": store, "log_dir": log_dir})
-    return Server((host, port), handler)
+    server = Server((host, port), handler)
+    if context:
+        # The handshake runs in the request's thread, so a slow client does not hold up accept().
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    return server
+
+
+def local_hostname() -> str:
+    """This machine's Bonjour name, e.g. MacBook-Pro-Michael.local."""
+    try:
+        name = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        name = socket.gethostname().split(".")[0]
+    return f"{name}.local"
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python3 -m blueprint", description="cellTrainer Live receiver and viewer")
     ap.add_argument("--pair", action="store_true",
                     help="open a pairing window to add another app; the paired ones stay paired")
+    ap.add_argument("--lan", choices=("tls", "http"), default=os.environ.get("LAN") or None,
+                    help="serve the local network directly: tls (self-signed, pinned) or http (clear text)")
     args = ap.parse_args(argv)
     if os.environ.get("LIVE_TOKEN"):
         print("LIVE_TOKEN is no longer used: the app pairs with a code from this console.", file=sys.stderr)
-    pairing = Pairing(Path(os.environ.get("STATE_DIR", "state")),
-                      name=os.environ.get("RECEIVER_NAME") or "cellTrainer Server Blueprint",
-                      announce=lambda line: print(line, flush=True))
-    host = os.environ.get("HOST", "127.0.0.1")
+    if args.lan not in (None, "tls", "http"):
+        ap.error(f"LAN must be tls or http, not {args.lan}")
+    state_dir = Path(os.environ.get("STATE_DIR", "state"))
     port = int(os.environ.get("PORT", "8000"))
+    host = os.environ.get("HOST", "0.0.0.0" if args.lan else "127.0.0.1")
+    public_url = os.environ.get("PUBLIC_URL")
+    context, cert_hash = None, None
+    if args.lan:
+        lan_host = os.environ.get("LAN_HOST") or local_hostname()
+        scheme = "https" if args.lan == "tls" else "http"
+        public_url = f"{scheme}://{lan_host}:{port}"
+        if args.lan == "tls":
+            cert, key = tls.ensure_certificate(state_dir, lan_host)
+            context, cert_hash = tls.server_context(cert, key), tls.fingerprint(cert)
+    pairing = Pairing(state_dir,
+                      name=os.environ.get("RECEIVER_NAME") or "cellTrainer Server Blueprint",
+                      announce=lambda line: print(line, flush=True),
+                      fingerprint=cert_hash, link_url=public_url, render_qr=qr.render)
     log_dir = Path(os.environ["LOG_DIR"]) if os.environ.get("LOG_DIR") else None
     if log_dir:
         log_dir.mkdir(parents=True, exist_ok=True)
-    server = make_server(Store(pairing), host, port, log_dir)
-    print(f"cellTrainer Server Blueprint {__version__} on http://{host}:{port}", flush=True)
+    server = make_server(Store(pairing), host, port, log_dir, context)
+    print(f"cellTrainer Server Blueprint {__version__} on {'https' if context else 'http'}://{host}:{port}",
+          flush=True)
+    if args.lan == "tls":
+        print(f"LAN mode, encrypted: {public_url} (self-signed certificate, SHA-256 {cert_hash})", flush=True)
+    elif args.lan == "http":
+        print(f"LAN mode, NOT encrypted: {public_url} — data and token travel in clear text "
+              "over the local network", flush=True)
     for device in pairing.devices:
         print(f"Paired with {display_name(device)} ({device.get('deviceName')}) since {device.get('pairedAt')}",
               flush=True)
@@ -205,9 +257,9 @@ def main(argv: list[str] | None = None) -> int:
         pairing.open_window()
     else:
         pairing.status()          # unpaired: opens the window and prints the code
-    public_url = os.environ.get("PUBLIC_URL")
     announcer = announce(pairing.name, port, pairing.receiver_id, public_url,
-                         log=lambda line: print(line, flush=True)) if public_url else None
+                         log=lambda line: print(line, flush=True),
+                         tls={"tls": "pinned", "http": "none"}.get(args.lan or "")) if public_url else None
     # `kill` / `docker stop` send SIGTERM: leave through the finally below, so
     # the announcement does not outlive the receiver.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

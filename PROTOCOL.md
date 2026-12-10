@@ -5,14 +5,34 @@ built from this document alone. Reference receiver: this repository (`blueprint/
 
 Status: a copy of `docs/live-protocol.md` in the cellTrainer repository, which stays
 authoritative. Implemented in the app and in this receiver, including **pairing**, the
-**`profile` group** and **several pairings per receiver** (all 2026-12-07).
+**`profile` group** and **several pairings per receiver** (all 2026-12-07), and receivers **on
+the local network** (pinned self-signed certificate or plain `http`) with pairing by **QR code**
+(2026-12-08).
 
 ## Transport
 
 - The user enters the receiver's **base URL** in the app and **pairs** with it (see
   [Pairing](#pairing)). Endpoints are appended to the base URL, so a receiver can live under a
   path prefix (`https://host/some/prefix` → `https://host/some/prefix/v1/sessions`).
-- **HTTPS only** (App Transport Security). The app rejects `http://` base URLs.
+- Three ways to connect:
+
+  | Mode | Base URL | Trust | Pairing code |
+  |---|---|---|---|
+  | Public | `https://…` | certificate from a public CA, checked by the system (ATS) | 8 characters |
+  | Local network, encrypted | `https://<host>.local:<port>` | self-signed certificate, **pinned** at pairing | 20 characters (8 + 12 fingerprint) |
+  | Local network, unencrypted | `http://<host>.local:<port>` | none | 8 characters |
+
+- `http://` is accepted **only for hosts on the local network**: names ending in `.local`,
+  single-label names, private (`10/8`, `172.16/12`, `192.168/16`) and link-local (`169.254/16`)
+  IPv4 addresses, link-local and unique-local IPv6 addresses. The app rejects `http://` for any
+  other host. Over `http://` the token and all data travel in clear text over the local network;
+  the app says so wherever such a pairing appears.
+- **Pinning:** with a 20-character code the app accepts the receiver's certificate only if the
+  first 60 bits of the SHA-256 of its DER encoding, in the code alphabet, equal the last 12
+  characters of the code. On success it stores the full SHA-256 with the pairing and from then on
+  accepts exactly that certificate, never system trust. A receiver that changes its certificate
+  must be paired again; the app reports "certificate changed". With an 8-character code the app
+  uses system trust, so a self-signed certificate fails ("not trusted").
 - Every request except `POST /v1/pair` carries `Authorization: Bearer <token>`, with the token
   the receiver handed out at pairing.
 - Request bodies are JSON (`Content-Type: application/json`, UTF-8). Response bodies are
@@ -69,9 +89,28 @@ instances and pair separately.
 7. Unpairing works from either side: `DELETE /v1/pair` ends the calling app's pairing only.
 
 The code: 8 characters of Crockford base32 (`0-9`, `A-Z` without `I L O U`), 40 bits, used once,
-valid for 10 minutes; after 5 wrong codes the window locks until it expires. Receivers on the
-local network with a self-signed certificate (the planned Apple TV receiver) extend the code by a
-certificate-fingerprint part; that variant is specified together with that receiver.
+valid for 10 minutes; after 5 wrong codes the window locks until it expires.
+
+A receiver with a **self-signed certificate** shows a **20-character code**
+(`K7QD-9M2X-H3TA-W8RN-C4FZ`): the 8 secret characters, then 12 characters of its certificate's
+fingerprint (see [Transport](#transport)). The fingerprint part is not secret; it lets the app
+check the certificate before it sends anything. The app sends only the first 8 characters in
+`POST /v1/pair`; a receiver should also accept the full 20 and compare only the first 8.
+
+### Pairing link (QR code)
+
+Next to the typed code a receiver may show a **QR code** of the pairing link
+
+```
+celltrainer://live/pair?url=<base URL>&code=<code>&name=<receiver name>
+```
+
+with all three values percent-encoded and the code without dashes. Scanned with the system Camera
+of the iPhone or iPad that runs cellTrainer, the link opens the app with a confirmation sheet
+(receiver name, address, encrypted or not, the profile it pairs). The app pairs only after the
+user taps **Pair**; a link alone never pairs. The same rules apply as for typed input (`http://`
+only on the local network, code length). The link carries the one-time code, so a receiver shows
+it only where it shows the code.
 
 ## Discovery (optional)
 
@@ -85,10 +124,12 @@ from a list instead of typing the URL. Typing the URL always works; discovery on
   |---|---|
   | `v` | protocol version, `1` |
   | `id` | `receiverId` (as in `/v1/ping`) |
-  | `url` | the receiver's **https** base URL, as the user would type it |
+  | `url` | the receiver's base URL, as the user would type it |
+  | `tls` | optional: `pinned` (self-signed certificate, 20-character code) or `none` (`http://`); absent = public CA |
 
-- The app lists only announcements with `v=1` and a valid `https://` `url`, shows name and host,
-  and on selection puts `url` into the URL field. Pairing then proceeds as above.
+- The app lists only announcements with `v=1` and a `url` it accepts (see
+  [Transport](#transport)), shows name, host and the `tls` mode, and on selection puts `url` into
+  the URL field. With `tls=pinned` it asks for the long code. Pairing then proceeds as above.
 - The announced host and port are not used for server receivers: the base URL may be a
   different name (a reverse proxy, `tailscale serve`) than the machine that announces it.
 - Bonjour stays within the local network. Receivers on another network (a VPS, a tailnet

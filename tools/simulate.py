@@ -10,6 +10,13 @@ the protocol: one request at a time, `seq` across all requests, the same
     python3 tools/simulate.py ... --speedup 10        # ten simulated seconds per second
     python3 tools/simulate.py ... --minutes 5 --no-workout --no-profile
     python3 tools/simulate.py ... --code ... --user Alex  # the name on its page
+    python3 tools/simulate.py --url https://mac.local:8000 --code K7QD-9M2X-H3TA-W8RN-C4FZ
+                                                      # LAN=tls: the long code pins the certificate
+
+With a long code (LAN=tls) the simulator checks the certificate's hash against
+the code's fingerprint part, as the app does, and prints a --pin for later
+runs with --token. (It reads the certificate in a separate connection first,
+which is fine for a test tool; the app checks the very connection it uses.)
 
 Pairing with --code adds the simulator as one more paired app (a user page of
 its own); apps paired before stay paired.
@@ -20,15 +27,18 @@ rate following the load, and a made-up profile); they belong to nobody.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import random
+import ssl
 import sys
 import time
 import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 STEPS = [("Warm-up", 300, 9.0), ("Interval", 180, 13.5), ("Recovery", 120, 8.5),
          ("Interval", 180, 13.5), ("Recovery", 120, 8.5), ("Interval", 180, 13.5),
@@ -45,6 +55,31 @@ PROFILE = {
 }
 GROUPS = ["core", "speed", "incline", "heartRate", "power", "cadence", "energy", "hrv", "rr",
           "muscleOxygen", "coreTemp", "roomClimate", "glucose", "workout", "profile"]
+
+
+ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"   # as blueprint/pairing.py
+CONTEXT: ssl.SSLContext | None = None            # set once a self-signed certificate is pinned
+
+
+def normalize(code: str) -> str:
+    return code.upper().replace("-", "").replace(" ", "").translate(str.maketrans("OIL", "011"))
+
+
+def fingerprint_code(sha256_hex: str) -> str:
+    bits = int(sha256_hex[:16], 16) >> 4
+    return "".join(ALPHABET[(bits >> (5 * i)) & 31] for i in reversed(range(12)))
+
+
+def pin_certificate(url: str, prefix: str | None = None, pin: str | None = None) -> str:
+    """Trusts the receiver's self-signed certificate if its hash matches; returns the hash."""
+    global CONTEXT
+    parts = urlsplit(url)
+    pem = ssl.get_server_certificate((parts.hostname, parts.port or 443))
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+    if (prefix and fingerprint_code(digest) != prefix) or (pin and digest != pin.lower()):
+        sys.exit("the receiver's certificate does not match the code: not this receiver")
+    CONTEXT = ssl._create_unverified_context()   # the hash above is the trust
+    return digest
 
 
 def iso(dt: datetime) -> str:
@@ -100,7 +135,7 @@ def request(url: str, body: dict, token: str | None = None) -> tuple[int, dict]:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=10, context=CONTEXT) as resp:
             return resp.status, json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as e:
         return e.code, {}
@@ -110,14 +145,19 @@ def request(url: str, body: dict, token: str | None = None) -> tuple[int, dict]:
 
 def pair(url: str, code: str, user: str) -> str:
     """POST /v1/pair with the code from the receiver's console; returns the token."""
+    code = normalize(code)
+    pin = ""
+    if len(code) == 20:
+        pin = pin_certificate(url, prefix=code[8:])
     status, answer = request(url.rstrip("/") + "/v1/pair",
-                             {"code": code, "deviceId": str(uuid.uuid4()).upper(), "deviceName": "Simulator",
+                             {"code": code[:8], "deviceId": str(uuid.uuid4()).upper(), "deviceName": "Simulator",
                               "userName": user, "app": {"version": "simulator", "build": "0"}})
     reasons = {401: "wrong or expired code", 403: "no pairing window open (start the receiver with --pair)",
                429: "locked after too many wrong codes", 0: "receiver not reachable"}
     if status != 200:
         sys.exit(f"pairing failed ({status}): {reasons.get(status, 'unexpected answer')}")
-    print(f"paired with {answer.get('receiverName')}; next time: --token {answer['token']}")
+    again = f"--token {answer['token']}" + (f" --pin {pin}" if pin else "")
+    print(f"paired with {answer.get('receiverName')}; next time: {again}")
     return answer["token"]
 
 
@@ -130,6 +170,8 @@ def run(args: argparse.Namespace) -> None:
     total = sum(s[1] for s in steps)
     pause_at = total // 2 if args.pause else -1
 
+    if args.pin:
+        pin_certificate(args.url, pin=args.pin)
     client = Client(args.url, args.token or pair(args.url, args.code, args.user))
     session_id = str(uuid.uuid4()).upper()
     start = datetime.now(timezone.utc)
@@ -260,6 +302,7 @@ def main() -> int:
     ap.add_argument("--url", required=True, help="receiver base URL, e.g. http://127.0.0.1:8000")
     who = ap.add_mutually_exclusive_group(required=True)
     who.add_argument("--code", help="pairing code from the receiver's console: pair, then stream")
+    ap.add_argument("--pin", help="with --token: SHA-256 of the receiver's self-signed certificate (LAN=tls)")
     who.add_argument("--token", help="token from an earlier pairing")
     ap.add_argument("--user", default="Simulator", help="user name sent with the pairing (default: Simulator)")
     ap.add_argument("--speedup", type=float, default=1.0, help="simulated seconds per real second")

@@ -29,8 +29,14 @@ def test_no_tool():
     assert "not announced" in lines[0]
 
 
-def test_http_url_is_not_announced():
+def test_http_url_is_announced_only_for_local_names():
     lines = []
-    assert discovery.announce("B", 8000, RID, "http://mac.local:8000", log=lines.append,
+    assert discovery.announce("B", 8000, RID, "http://mac.example.org:8000", log=lines.append,
                               which=only("dns-sd")) is None
     assert "https" in lines[0]
+    assert discovery.valid_url("http://mac.local:8000")
+
+
+def test_txt_record_with_tls_mode():
+    assert discovery.txt(RID, "https://mac.local:8000", "pinned")[-1] == "tls=pinned"
+    assert discovery.txt(RID, "http://mac.local:8000", "none")[-1] == "tls=none"

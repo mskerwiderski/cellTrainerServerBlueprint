@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "celltrainer-server-blueprint"
-version = "0.4.0"
+version = "0.5.0"
 description = "Reference receiver and live viewer for the cellTrainer Live Protocol"
 readme = "README.md"
 license = { text = "MIT" }
@@ -16,11 +16,14 @@ authors = [{ name = "Michael Skerwiderski" }]
 celltrainer-blueprint = "blueprint.server:main"
 
 [tool.setuptools]
-packages = ["blueprint"]
+packages = ["blueprint", "blueprint.vendor"]
 
 [tool.setuptools.package-data]
 blueprint = ["web/*.html", "web/*.css", "web/*.js", "web/*.svg", "web/*.png", "web/*.webmanifest",
              "web/ui/*"]
+
+[tool.ruff]
+extend-exclude = ["blueprint/vendor"]   # vendored as is
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
