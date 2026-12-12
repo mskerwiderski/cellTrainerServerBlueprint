@@ -21,8 +21,9 @@ paired, to add another one; an unpaired receiver always has one. The code
 appears in this console only, also as a QR code the phone's camera reads
 when the receiver knows its URL (LAN mode or PUBLIC_URL).
 
-The viewer's start page lists the paired users; each has a page of its own
-at /u/<pairingId> with only that user's sessions and requests.
+The viewer's start page lists the paired users; each has a dashboard at
+/u/<pairingId>. Statistics and the request log are at /u/<pairingId>/details,
+the requests of all users at /requests.
 
 The viewer is deliberately unauthenticated (this is a demo). Whoever reaches
 it sees the streamed health data, so keep it on a private network.
@@ -53,9 +54,10 @@ from .store import Store
 MAX_BODY = 1_000_000          # bytes; larger batches get 413 and the app halves them
 KEEPALIVE_SECONDS = 15
 WEB = resources.files(__package__) / "web"
-STATIC = {"/app.css", "/app.js", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png",
-          "/icon-512.png", "/site.webmanifest", "/ui/tokens.css", "/ui/components.css", "/ui/shell.js"}
+STATIC = {"/live.js", "/dash.css", "/dash.js", "/details.css", "/details.js", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png",
+          "/icon-512.png", "/site.webmanifest", "/ui/tokens.css", "/ui/components.css"}
 USER_PAGE = re.compile(r"/u/[0-9a-f]{12}/?")
+DETAILS_PAGE = re.compile(r"/requests|/u/[0-9a-f]{12}/details")
 SNAPSHOT = re.compile(r"/api/sessions/([0-9a-f]{12})/([^/]+)")
 
 
@@ -82,7 +84,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_file(self, name: str) -> None:
         path = WEB.joinpath(name.lstrip("/"))
         data = path.read_bytes()
-        if name == "/index.html":
+        if name.endswith(".html"):
             data = data.replace(b"{{version}}", __version__.encode())
         ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
         if name.endswith(".webmanifest"):
@@ -137,6 +139,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.protocol("GET")
         if path == "/" or USER_PAGE.fullmatch(path):
             return self.send_file("/index.html")
+        if DETAILS_PAGE.fullmatch(path):
+            return self.send_file("/details.html")
         if path in STATIC:
             return self.send_file(path)
         if path == "/healthz":

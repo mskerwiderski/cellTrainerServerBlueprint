@@ -8,17 +8,29 @@ It is a **demo and a starting point**, not a product: sessions live in memory an
 no login. Several apps can be paired, for example two people sharing an iPad, and each gets a page
 of its own.
 
-![Live view](docs/screenshot.jpg)
+![The dashboard during the fourth of five intervals](docs/screenshot.jpg)
 
 ## What the viewer shows
 
-The start page lists the **paired users**, one card each with the state of the latest session,
-and every request. A card opens that user's page (`/u/<pairingId>`), which shows only that user's
-sessions and requests:
+The start page lists the **paired users** with their latest session. A name opens that user's
+**dashboard** (`/u/<pairingId>`). It is made to be read from across the room and always fits the
+screen completely, without scrolling: TV, laptop, tablet, phone.
 
-- **Live** — the user and their app, state of the session (live, paused, silent, ended), the
-  athlete, the current workout step, a tile per metric with its current value, and a chart per
-  metric over the session; pauses are shaded.
+- **One sentence** says how it is going: on target or not, heart rate against the last interval,
+  how far it fell in the recovery. It follows fixed rules in `dash.js`.
+- **Three numbers**: pace, power or split against the target of the current step (without a
+  workout, against the session average), heart rate with its zone, and what is left of the step.
+- **The session as a landscape**: what is done, coloured by heart rate zone, and the steps still
+  to come, with heart rate and DFA α1 on the same time axis. Point at it for the values.
+- **The intervals on top of each other**, heart rate from the start of each, and a table with
+  target, average, end and one-minute recovery. Without a workout: kilometres or splits.
+- **Body and technique**, time in zones and totals, as far as the app streams them.
+
+Colour always means one thing, the training zone. A pause, the end and a lost signal (no data for
+15 seconds) are said in words. The page speaks German or English, by the browser's language.
+
+Behind it, for developers, `/u/<pairingId>/details` and `/requests`:
+
 - **Statistics** — current, average, minimum and maximum per metric (pace derived for runs),
   totals (distance, climb, energy and its fat/carb split, RR intervals, ectopic beats), time in
   the athlete's heart-rate, power and pace (or split) zones when the app sent its profile (else in
@@ -46,8 +58,9 @@ python3 tools/simulate.py --url http://127.0.0.1:8000 --code K7QD-9M2X --speedup
 ```
 
 It prints a token for the next runs (`--token …`), so it doesn't need a new code each time.
-`tools/simulate.py --help` lists more options (`--user` for the name on its page, `--minutes`,
-`--no-workout`, `--no-pause`, `--no-profile`). The simulator is also a client-side example of the protocol: pairing, `seq`
+`tools/simulate.py --help` lists more options (`--user` for the name on its page, `--sport ride`,
+`--minutes`, `--groups speed,heartRate` for an app that streams less, `--no-workout`,
+`--no-pause`, `--no-profile`). The simulator is also a client-side example of the protocol: pairing, `seq`
 across all requests, the same body on a retry, re-announce after `404`, half the batch after
 `413`.
 
@@ -188,7 +201,7 @@ of its host: behind a prefix, let the proxy strip it (Caddy: `handle_path /live/
 | [`blueprint/tls.py`](blueprint/tls.py) | LAN mode: the self-signed certificate (via `openssl`), its fingerprint, the TLS context |
 | [`blueprint/qr.py`](blueprint/qr.py) | The pairing QR code in the console ([`vendor/qrcodegen.py`](blueprint/vendor/qrcodegen.py), Project Nayuki, MIT) |
 | [`blueprint/server.py`](blueprint/server.py) | HTTP server (standard library): protocol endpoints, viewer API, server-sent events |
-| [`blueprint/web/`](blueprint/web) | The viewer: plain HTML, CSS and JavaScript, charts on `<canvas>` |
+| [`blueprint/web/`](blueprint/web) | The viewer, plain HTML, CSS and JavaScript: `live.js` loads the data, `dash.*` is the dashboard and the start page, `details.*` the technical pages |
 | [`tools/simulate.py`](tools/simulate.py) | Synthetic session streamed like the app does |
 | [`PROTOCOL.md`](PROTOCOL.md) | The protocol (copy of the spec in the cellTrainer repository) |
 
@@ -218,8 +231,8 @@ pytest -q
 ruff check --select E9,F .
 ```
 
-The viewer's base styles (`blueprint/web/ui/`) are a copy of a shared design system; app-specific
-styles go into `blueprint/web/app.css`. CI runs ruff and pytest on Python 3.10 and 3.12, builds
+The dashboard has its own styles in `blueprint/web/dash.css`. The technical pages use a copy of a
+shared design system (`blueprint/web/ui/`), with additions in `blueprint/web/details.css`. CI runs ruff and pytest on Python 3.10 and 3.12, builds
 the image and scans for secrets.
 
 ## License

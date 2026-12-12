@@ -202,6 +202,12 @@ class Session:
             self.profile = body["profile"]
         self.stats.set_zones(zone_config(self.profile, self.sport))
 
+    def plan_step(self, index: object) -> dict:
+        steps = self.workout.get("steps") if isinstance(self.workout, dict) else None
+        if not isinstance(steps, list) or not isinstance(index, int) or not 0 <= index < len(steps):
+            return {}
+        return steps[index] if isinstance(steps[index], dict) else {}
+
     def state(self, now: float, idle_seconds: float) -> str:
         if self.ended:
             return "ended"
@@ -401,10 +407,17 @@ class Store:
             session.paused = False
             session.ended = False   # a stopped session can be continued in the app
         elif kind == "step" and isinstance(payload.get("step"), dict):
-            session.step = payload["step"]
+            # With the step's details: a later `workout` event may replace the plan.
+            session.step = {**session.plan_step(payload["step"].get("index")), **payload["step"]}
+        elif kind == "workout" and isinstance(payload.get("workout"), dict):
+            session.workout = payload["workout"]
+        elif kind == "workoutEnd":
+            session.step = None
         elif kind == "lap" and isinstance(payload.get("lap"), dict):
             session.laps.append(payload["lap"])
         event = {k: v for k, v in payload.items() if k != "seq"}
+        if kind == "step" and session.step:
+            event["step"] = session.step
         session.events.append(event)
         self._publish("event", {"pairing": session.pairing_id, "id": session.id, "event": event})
         return f"event {kind}"

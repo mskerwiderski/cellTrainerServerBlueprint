@@ -8,6 +8,7 @@ the protocol: one request at a time, `seq` across all requests, the same
     python3 tools/simulate.py --url http://127.0.0.1:8000 --code K7QD-9M2X
     python3 tools/simulate.py --url ... --token TOKEN  # already paired (printed by --code)
     python3 tools/simulate.py ... --speedup 10        # ten simulated seconds per second
+    python3 tools/simulate.py ... --sport ride        # power targets instead of pace
     python3 tools/simulate.py ... --minutes 5 --no-workout --no-profile
     python3 tools/simulate.py ... --code ... --user Alex  # the name on its page
     python3 tools/simulate.py --url https://mac.local:8000 --code K7QD-9M2X-H3TA-W8RN-C4FZ
@@ -40,15 +41,22 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-STEPS = [("Warm-up", 300, 9.0), ("Interval", 180, 13.5), ("Recovery", 120, 8.5),
-         ("Interval", 180, 13.5), ("Recovery", 120, 8.5), ("Interval", 180, 13.5),
-         ("Recovery", 120, 8.5), ("Cool-down", 300, 8.0)]
+TYPES = {"Warm Up": "warmup", "Interval": "interval", "Recovery": "recovery", "Cool Down": "cooldown"}
+# label, seconds, target: km/h for the run, W for the ride
+STEPS = {
+    "run": [("Warm Up", 600, 10.0)] + [("Interval", 240, 13.5), ("Recovery", 120, 8.0)] * 4
+           + [("Interval", 240, 13.5), ("Cool Down", 480, 9.0)],
+    "ride": [("Warm Up", 600, 150)] + [("Interval", 480, 245), ("Recovery", 240, 125)] * 2
+            + [("Interval", 480, 245), ("Cool Down", 480, 120)],
+}
+WORKOUT = {"run": "5 x 4 min threshold", "ride": "3 x 8 min threshold"}
 PROFILE = {
     "username": "alex", "firstName": "Alex", "lastName": "Example", "sex": "diverse",
     "birthDate": "1985-06-15", "weight": 70.0, "height": 176,
     "maxHr": 188, "maxHrSource": "manual", "restingHr": 52, "restingHrSource": "manual", "source": "manual",
     "zones": {
-        "hr": {"run": {"lthr": 168, "scheme": "icu7", "bounds": [109, 134, 150, 160, 166, 188]}},
+        "hr": {"run": {"lthr": 168, "scheme": "icu7", "bounds": [142, 150, 158, 167, 171, 178]},
+               "ride": {"lthr": 162, "scheme": "icu7", "bounds": [131, 144, 151, 161, 165, 172]}},
         "pace": {"threshold": 13.0, "bounds": [9.75, 11.05, 11.96, 13.0, 13.78, 14.95]},
         "power": {"threshold": 280, "bounds": [154, 210, 252, 294, 336, 420]},
     },
@@ -56,6 +64,12 @@ PROFILE = {
 GROUPS = ["core", "speed", "incline", "heartRate", "power", "cadence", "energy", "hrv", "rr",
           "muscleOxygen", "coreTemp", "roomClimate", "glucose", "workout", "profile"]
 
+
+KEYS = {"speed": "speed elev", "incline": "incline", "heartRate": "hr", "power": "power", "cadence": "cadence stride",
+        "energy": "kcal fatKcal carbKcal", "hrv": "dfa dfaArtifacts rmssd sdnn ectopic", "rr": "rr",
+        "muscleOxygen": "smo2 o2hb hhb", "coreTemp": "coreTemp skinTemp hsi coreQuality",
+        "roomClimate": "roomTemp humidity", "glucose": "glucose"}
+GROUP_OF = {key: group for group, keys in KEYS.items() for key in keys.split()}
 
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"   # as blueprint/pairing.py
 CONTEXT: ssl.SSLContext | None = None            # set once a self-signed certificate is pinned
@@ -163,10 +177,11 @@ def pair(url: str, code: str, user: str) -> str:
 
 def run(args: argparse.Namespace) -> None:
     rnd = random.Random(7)
-    steps = STEPS if not args.no_workout else [("Run", args.minutes * 60, 10.5)]
+    ride = args.sport == "ride"
+    steps = STEPS[args.sport] if not args.no_workout else [("Free", int(args.minutes * 60), 170 if ride else 10.5)]
     if not args.no_workout and args.minutes:
-        scale = args.minutes * 60 / sum(s[1] for s in STEPS)
-        steps = [(label, max(10, int(d * scale)), v) for label, d, v in STEPS]
+        scale = args.minutes * 60 / sum(s[1] for s in steps)
+        steps = [(label, max(10, int(d * scale)), v) for label, d, v in steps]
     total = sum(s[1] for s in steps)
     pause_at = total // 2 if args.pause else -1
 
@@ -176,21 +191,25 @@ def run(args: argparse.Namespace) -> None:
     session_id = str(uuid.uuid4()).upper()
     start = datetime.now(timezone.utc)
     client.start_body = {
-        "sessionId": session_id, "startedAt": iso(start), "timeZone": "Europe/Berlin", "sport": "run",
-        "groups": [g for g in GROUPS if not (g == "workout" and args.no_workout)
-                   and not (g == "profile" and not args.profile)],
+        "sessionId": session_id, "startedAt": iso(start), "timeZone": "Europe/Berlin", "sport": args.sport,
+        "groups": ["core"] + [g for g in GROUPS[1:] if (not args.groups or g in args.groups.split(","))
+                              and not (g == "workout" and args.no_workout) and not (g == "incline" and ride)
+                              and not (g == "profile" and not args.profile)],
         "app": {"version": "simulator", "build": "0"},
     }
-    if args.profile:
+    groups = client.start_body["groups"]
+    if "profile" in groups:
         client.start_body["profile"] = PROFILE
     if not args.no_workout:
-        client.start_body["workout"] = {"name": "4x3 min threshold",
-                                        "steps": [{"label": s[0], "duration": s[1]} for s in steps]}
+        client.start_body["workout"] = {"name": WORKOUT[args.sport], "steps": [
+            {"label": label, "type": TYPES[label], "duration": seconds,
+             "target": {"power": target} if ride else {"speed": target, "incline": 1.0}}
+            for label, seconds, target in steps]}
     client.post("/v1/sessions", client.start_body)
     print(f"session {session_id} started, {total} s simulated, speedup {args.speedup}")
 
     hr, dist, elev, kcal, fat, carb = 95.0, 0.0, 0.0, 0.0, 0.0, 0.0
-    core, smo2, glucose = 37.1, 68.0, 104.0
+    core, smo2, glucose, level = 37.1, 68.0, 104.0, 0.0
     batch: list[dict] = []
     elapsed = active = 0
     step_index, step_left = 0, steps[0][1]
@@ -216,13 +235,20 @@ def run(args: argparse.Namespace) -> None:
 
         active += 1
         label, _, target = steps[step_index]
-        speed = target + rnd.uniform(-0.15, 0.15)
+        # The belt takes a few seconds to the new speed, legs a few more to the new power.
+        # Intervals come out a little off the target, every one differently.
+        wanted = target * (1 + [0, 0.012, 0, 0.007, -0.013][step_index // 2 % 5] if label == "Interval" else 1)
+        reach = 12 if ride else 0.45
+        level += max(-reach, min(reach, wanted - level))
+        power = max(0.0, level + rnd.uniform(-9, 9)) if ride else level * 21 + rnd.uniform(-6, 6)
+        speed = (level / 0.0049) ** (1 / 3) * 0.92 if ride else level
+        effort = level / 18 if ride else level      # about the same scale for both
         incline = 1.0
-        hr += ((60 + speed * 8.5) - hr) * 0.06 + rnd.uniform(-0.6, 0.6)
+        aim = 60 + effort * 7.9 + active / 60 * 0.15
+        hr += (aim - hr) * (0.03 if aim > hr else 0.024) + rnd.uniform(-0.4, 0.4)
         dist += speed / 3600
-        elev += speed / 3600 * 1000 * incline / 100
-        power = speed * 21 + rnd.uniform(-6, 6)
-        cad = 150 + speed * 2.2 + rnd.uniform(-1, 1)
+        elev += 0 if ride else speed / 3600 * 1000 * incline / 100
+        cad = (91 if effort > 10 else 86) + rnd.uniform(-1.5, 1.5) if ride else 150 + speed * 1.9 + rnd.uniform(-1, 1)
         kj = power / 1000
         kcal += kj / 0.24 / 4.184
         fat_share = max(0.05, min(0.7, 1.2 - hr / 170))
@@ -231,7 +257,7 @@ def run(args: argparse.Namespace) -> None:
         dfa = max(0.3, min(1.4, 1.6 - (hr - 90) / 80 + rnd.uniform(-0.05, 0.05)))
         rr_ms = 60000 / hr
         core += (37.1 + (hr - 95) / 60 - core) * 0.004
-        smo2 += ((75 - (speed - 8) * 6) - smo2) * 0.05 + rnd.uniform(-0.4, 0.4)
+        smo2 += ((75 - (effort - 8) * 4.6) - smo2) * 0.05 + rnd.uniform(-0.4, 0.4)
         glucose += math.sin(active / 300) * 0.05
 
         sample = {
@@ -251,7 +277,7 @@ def run(args: argparse.Namespace) -> None:
             sample["dfaArtifacts"] = round(rnd.uniform(0, 3), 1)
         if active % 97 == 0:
             sample["ectopic"] = True
-        batch.append(sample)
+        batch.append({k: v for k, v in sample.items() if GROUP_OF.get(k, "core") in groups})
         lap_dist += speed / 3600
         lap_hr += hr
         lap_n += 1
@@ -260,8 +286,8 @@ def run(args: argparse.Namespace) -> None:
         if step_left == 0 and not args.no_workout:
             lap = {"index": step_index + 1, "label": label, "start": lap_start, "end": active,
                    "startDist": round(dist - lap_dist, 3), "endDist": round(dist, 3),
-                   "avgSpeed": round(lap_dist / max(1, lap_n) * 3600, 2), "maxSpeed": round(target + 0.15, 2),
-                   "avgHr": int(lap_hr / max(1, lap_n)), "avgPower": int(target * 21), "avgCadence": int(150 + target * 2.2),
+                   "avgSpeed": round(lap_dist / max(1, lap_n) * 3600, 2), "maxSpeed": round(speed, 2),
+                   "avgHr": int(lap_hr / max(1, lap_n)), "avgPower": int(power), "avgCadence": int(cad),
                    "kcal": round(kcal - lap_kcal, 1), "elev": round(elev, 1)}
             _flush(client, session_id, batch)
             client.post(f"/v1/sessions/{session_id}/events", {"t": iso(now), "type": "lap", "lap": lap})
@@ -271,6 +297,8 @@ def run(args: argparse.Namespace) -> None:
                 step_left = steps[step_index][1]
                 client.post(f"/v1/sessions/{session_id}/events",
                             {"t": iso(now), "type": "step", "step": {"index": step_index, "label": steps[step_index][0]}})
+            else:
+                client.post(f"/v1/sessions/{session_id}/events", {"t": iso(now), "type": "workoutEnd"})
         if len(batch) >= 2:
             _flush(client, session_id, batch)
         _sleep(wall, args.speedup)
@@ -307,6 +335,8 @@ def main() -> int:
     ap.add_argument("--user", default="Simulator", help="user name sent with the pairing (default: Simulator)")
     ap.add_argument("--speedup", type=float, default=1.0, help="simulated seconds per real second")
     ap.add_argument("--minutes", type=float, default=0, help="stretch or shrink the workout to this length")
+    ap.add_argument("--sport", choices=["run", "ride"], default="run", help="default: run")
+    ap.add_argument("--groups", default="", help="comma-separated groups to send, e.g. speed,heartRate (default: all)")
     ap.add_argument("--no-workout", action="store_true", help="free run without steps and laps")
     ap.add_argument("--no-pause", dest="pause", action="store_false", help="skip the pause in the middle")
     ap.add_argument("--no-profile", dest="profile", action="store_false", help="send no profile")

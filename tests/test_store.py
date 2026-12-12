@@ -295,6 +295,36 @@ def test_events_pause_resume_step_lap(store):
     assert [e["type"] for e in snap["events"]] == ["step", "pause", "resume", "lap"]
 
 
+PLAN = {"name": "2 x 4 min", "steps": [
+    {"label": "Warm Up", "type": "warmup", "duration": 300, "target": {"speed": 10}},
+    {"label": "Interval", "type": "interval", "duration": 240, "target": {"speed": 14}}]}
+
+
+def test_step_gets_its_details_from_the_plan(store):
+    start(store, workout=PLAN)
+    path = f"/v1/sessions/{SID}/events"
+    post(store, path, {"seq": 1, "t": "x", "type": "step", "step": {"index": 1, "label": "Interval"}})
+    snap = store.snapshot(PID, SID)
+    assert snap["step"] == {"index": 1, **PLAN["steps"][1]}
+    assert snap["events"][-1]["step"]["target"] == {"speed": 14}
+
+    # A step the plan does not have keeps what the event says.
+    post(store, path, {"seq": 2, "t": "x", "type": "step", "step": {"index": 7, "label": "Run"}})
+    assert store.snapshot(PID, SID)["step"] == {"index": 7, "label": "Run"}
+
+
+def test_changed_plan_and_end_of_the_workout(store):
+    start(store, workout=PLAN)
+    path = f"/v1/sessions/{SID}/events"
+    post(store, path, {"seq": 1, "t": "x", "type": "step", "step": {"index": 0, "label": "Warm Up"}})
+    longer = {**PLAN, "steps": [{**PLAN["steps"][0], "duration": 420}, PLAN["steps"][1]]}
+    post(store, path, {"seq": 2, "t": "x", "type": "workout", "workout": longer})
+    assert store.snapshot(PID, SID)["workout"] == longer
+    post(store, path, {"seq": 3, "t": "x", "type": "workoutEnd"})
+    snap = store.snapshot(PID, SID)
+    assert snap["step"] is None and snap["state"] == "live"
+
+
 def test_end_and_reopen(store):
     start(store)
     post(store, f"/v1/sessions/{SID}/end",

@@ -7,7 +7,7 @@ Status: a copy of `docs/live-protocol.md` in the cellTrainer repository, which s
 authoritative. Implemented in the app and in this receiver, including **pairing**, the
 **`profile` group** and **several pairings per receiver** (all 2026-12-07), and receivers **on
 the local network** (pinned self-signed certificate or plain `http`) with pairing by **QR code**
-(2026-12-08).
+(2026-12-08), and **workout targets**, plan changes and the end of a workout (2026-12-12).
 
 ## Transport
 
@@ -106,7 +106,7 @@ celltrainer://live/pair?url=<base URL>&code=<code>&name=<receiver name>
 ```
 
 with all three values percent-encoded and the code without dashes. Scanned with the system Camera
-of the iPhone or iPad that runs cellTrainer, the link opens the app with a confirmation sheet
+of the iPad that runs cellTrainer, the link opens the app with a confirmation sheet
 (receiver name, address, encrypted or not, the profile it pairs). The app pairs only after the
 user taps **Pair**; a link alone never pairs. The same rules apply as for typed input (`http://`
 only on the local network, code length). The link carries the one-time code, so a receiver shows
@@ -186,7 +186,7 @@ the receiver no longer knows this pairing; the app forgets it and asks the user 
   "timeZone": "Europe/Berlin",
   "sport": "run",
   "groups": ["core", "speed", "incline", "heartRate", "power", "cadence", "hrv"],
-  "workout": { "name": "5x1k", "steps": [ { "label": "WU", "duration": 600 } ] },
+  "workout": { "name": "5x1k", "steps": [ { "label": "Warm Up", "type": "warmup", "duration": 600 }, ... ] },
   "app": { "version": "2.4", "build": "123" },
   "profile": { "username": "michael", "weight": 74.5, "maxHr": 186, "zones": { ... } }
 }
@@ -195,8 +195,7 @@ the receiver no longer knows this pairing; the app forgets it and asks the user 
 - `sport`: `run`, `ride` or `row`.
 - `groups`: the sample groups the user enabled (see below). Lets a viewer lay out its tiles
   before the first sample.
-- `workout`: present only when a structured workout runs. `duration` in seconds, may be absent
-  for open-ended steps.
+- `workout`: present only when a structured workout is loaded; see [Workout](#workout).
 - `profile`: present only when the group `profile` is enabled; see [Profile](#profile). Sent with
   every session start, including a re-announce after `404`.
 
@@ -225,7 +224,9 @@ One object per recorded second, oldest first. Keys of disabled groups are never 
 |---|---|
 | `pause` | — |
 | `resume` | — |
-| `step` | `step`: `{ "index": 2, "label": "INT" }` — workout step started (group `workout`) |
+| `step` | `step`: `{ "index": 2, "label": "Interval" }` — workout step started, the first one included (group `workout`) |
+| `workout` | `workout`: the whole plan again, as in the session start, because it changed: a step was extended, or a workout was loaded into the running session (group `workout`). `index` in later `step` events refers to this plan |
+| `workoutEnd` | — the last step is over or the workout was cancelled; the session goes on without a plan (group `workout`) |
 | `lap` | `lap`: lap summary, keys below (group `workout`) |
 
 Lap summary keys: `index` (1-based), `label`, `start`, `end` (active seconds), `startDist`,
@@ -292,6 +293,36 @@ Values that are legitimately zero (standing still, coasting) are sent as `0`.
 
 Receivers must ignore unknown keys and unknown event types: later protocol versions add fields
 without bumping `v1`. A breaking change gets a new path prefix (`/v2/`).
+
+## Workout
+
+The plan, sent with the session start and again in a `workout` event when it changes (group
+`workout`): `{"name": "5x1k", "steps": [...]}`. Every key of a step except `label` is optional;
+app builds before 135 send only `label` and `duration`.
+
+```json
+{ "label": "Interval", "type": "interval", "duration": 240, "distance": 1000,
+  "target": { "speed": 15.0, "incline": 1.0 } }
+```
+
+| Key | Meaning |
+|---|---|
+| `label` | the app's name for the step, English |
+| `type` | `warmup`, `interval`, `recovery`, `cooldown`, `active`, `rest` |
+| `duration` | s; an estimate when `distance` is present; absent for open-ended steps |
+| `distance` | m; present when the step ends by distance, not by time |
+| `target` | what the workout asks for; absent when it sets no target |
+
+Keys of `target`, in the units of the matching sample keys:
+
+| Key | Meaning |
+|---|---|
+| `speed`, `power`, `incline` | target, or where a ramp starts |
+| `speedEnd`, `powerEnd`, `inclineEnd` | where a ramp ends; absent for a constant target |
+| `cadenceMin`, `cadenceMax` | range; equal for a fixed value |
+
+Targets are those of the plan, including an intensity the user set before the start. Changes the
+user makes by hand during a step (faster, slower) are visible in the samples only.
 
 ## Profile
 

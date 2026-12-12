@@ -105,11 +105,16 @@ def test_pages_and_static_files(server):
     status, raw = request(server, "GET", "/", token=None)
     assert status == 200
     assert f"v{__version__}".encode() in raw and b"{{version}}" not in raw
-    for path in ("/app.js", "/app.css", "/ui/tokens.css", "/site.webmanifest", "/icon-192.png"):
+    for path in ("/live.js", "/dash.js", "/dash.css", "/details.js", "/details.css", "/ui/tokens.css", "/site.webmanifest", "/icon-192.png"):
         assert request(server, "GET", path, token=None)[0] == 200, path
     assert request(server, "GET", "/healthz", token=None)[0] == 200
     assert request(server, "GET", "/u/0123456789ab", token=None)[0] == 200      # a user's page
+    assert b"dash.js" in raw
+    for path in ("/requests", "/u/0123456789ab/details"):                        # the technical pages
+        status, raw = request(server, "GET", path, token=None)
+        assert status == 200 and b"details.js" in raw and b"{{version}}" not in raw, path
     assert request(server, "GET", "/u/nope", token=None)[0] == 404
+    assert request(server, "GET", "/u/nope/details", token=None)[0] == 404
     assert request(server, "GET", "/nope", token=None)[0] == 404
     assert request(server, "GET", "/../server.py", token=None)[0] == 404
 
