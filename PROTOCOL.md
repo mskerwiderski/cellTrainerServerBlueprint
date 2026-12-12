@@ -39,8 +39,8 @@ the local network** (pinned self-signed certificate or plain `http`) with pairin
   ignored by the app except where stated.
 - The app sends **one request at a time per session** and waits for its answer before the next.
   Requests therefore arrive in order.
-- Samples are recorded once per second and flushed every ~2 s. After a network outage the app
-  drains its buffer in requests of **at most 120 samples**. It buffers at most ~5 minutes; older
+- Samples are recorded once per second and sent at once; what is recorded while a request is
+  under way leaves with the next one. After a network outage the app drains its buffer in requests of **at most 120 samples**. It buffers at most ~5 minutes; older
   samples are dropped (the app counts them, see `/end`).
 
 ## Sequence numbers and idempotency
@@ -61,7 +61,7 @@ grows by 1 per request — across all request types of that session.
 | `401`, `403` | not paired (any more): stop streaming for this session, show "pair again" |
 | `404` on a session URL | re-send `POST /v1/sessions` for this session, then retry |
 | `413` | split the batch in half and retry |
-| `429`, `5xx`, network error | keep buffering, retry with exponential backoff (max 30 s), honour `Retry-After` |
+| `429`, `5xx`, network error | keep buffering, retry with exponential backoff (1 s, at most 10 s), honour `Retry-After` |
 | anything else `4xx` | drop that request, continue with the next |
 
 ## Pairing

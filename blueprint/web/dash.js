@@ -140,8 +140,8 @@ function leadOf(sport, steps, has) {
 // ---------------------------------------------------------------- the session as the page needs it
 const LABEL = { "Warm Up": "warmup", "Cool Down": "cooldown", Interval: "interval", Recovery: "recovery", Rest: "rest", "Warm-up": "warmup", "Cool-down": "cooldown" };
 const kindOf = (s) => s.type || LABEL[s.label] || "active";
-const SIGNAL_SECONDS = 15;   // the app sends every ~2 s; longer silence is worth saying
-let cursor = 0;              // active seconds on screen: the batches arrive every ~2 s, the clock shall not jump
+const SIGNAL_SECONDS = 15;   // the app sends every second; longer silence is worth saying
+let cursor = 0;              // active seconds on screen: after an outage the clock runs fast instead of jumping
 
 /** First sample at or after the time `iso`. */
 function indexAt(S, iso) {
@@ -677,7 +677,7 @@ function draw() {
     return;
   }
   const last = app.data.samples[app.data.samples.length - 1]?.active || 0;
-  if (shownId !== m.id) { shownId = m.id; cursor = Math.max(0, last - 2); geo = null; }
+  if (shownId !== m.id) { shownId = m.id; cursor = last; geo = null; }
   if (stateOf(m) === "ended" || cursor > last) cursor = last;
   const M = model(m);
   numbers(M);
@@ -685,18 +685,18 @@ function draw() {
   side(M);
   landscape(M);
 }
-/** One second on: by one, or faster when the data is ahead (after an outage, or a sped-up simulator). */
+/** For new data and once a second. Two steps at least: at one a second the gap would stay, since one new second arrives meanwhile. */
 function tick() {
   if (!SCOPE) return startPage();
   const last = app.data?.samples[app.data.samples.length - 1]?.active || 0, behind = last - cursor;
-  if (behind > 0) cursor += behind > 60 ? behind - 2 : Math.max(1, Math.ceil(behind / 3));
+  cursor = behind <= 2 || behind > 60 ? last : cursor + Math.max(2, Math.ceil(behind / 3));
   draw();
 }
 
 q("#start").hidden = !!SCOPE;
 if (SCOPE) {
   if (wanted) { app.current = wanted; app.follow = false; }
-  Object.assign(app.on, { pairing: draw, sessions: draw, data: draw });
+  Object.assign(app.on, { pairing: draw, sessions: draw, data: tick });
   new ResizeObserver(draw).observe(q("#stage"));
   document.fonts?.ready.then(draw);
 } else {

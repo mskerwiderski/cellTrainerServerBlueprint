@@ -299,7 +299,7 @@ def run(args: argparse.Namespace) -> None:
                             {"t": iso(now), "type": "step", "step": {"index": step_index, "label": steps[step_index][0]}})
             else:
                 client.post(f"/v1/sessions/{session_id}/events", {"t": iso(now), "type": "workoutEnd"})
-        if len(batch) >= 2:
+        if len(batch) >= min(120, max(1, args.speedup)):   # one request a second, like the app
             _flush(client, session_id, batch)
         _sleep(wall, args.speedup)
 
