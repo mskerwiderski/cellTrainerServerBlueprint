@@ -22,6 +22,7 @@ const app = {
   loading: false,
   buffer: [],             // SSE messages that arrive while a snapshot loads
   pairing: null,          // /api/pairing: who may send (never the code)
+  readyAt: new Map(),     // pairingId -> Date.now() of its app's last standby (Live on, no session yet)
   on: {                   // what the page does when something changed
     pairing() {},
     sessions() {},        // the list of sessions or their metadata
@@ -41,6 +42,20 @@ function athlete(p) {
 }
 
 // ---------- session state ----------
+
+const STANDBY = 180;      // seconds a standby lasts without a refresh (PROTOCOL.md, "POST /v1/standby")
+
+function setPairing(p) {
+  app.pairing = p;
+  app.readyAt = new Map(p.pairings.filter((u) => u.readyFor != null).map((u) => [u.id, Date.now() - u.readyFor * 1000]));
+  app.on.pairing();
+}
+
+/** The user's app has Live switched on and has not started its session yet. */
+function isReady(pairing) {
+  const at = app.readyAt.get(pairing);
+  return at != null && (Date.now() - at) / 1000 < STANDBY;
+}
 
 function meta() {
   return app.sessions.get(app.current);
@@ -83,8 +98,7 @@ async function loadAll() {
     const [list, feed, pairing] = await Promise.all(
       [getJSON(`/api/sessions${QUERY}`), getJSON(`/api/feed${QUERY}`), getJSON("/api/pairing")]);
     app.idle = list.idleSeconds || app.idle;
-    app.pairing = pairing;
-    app.on.pairing();
+    setPairing(pairing);
     app.sessions.clear();
     for (const m of list.sessions.slice().reverse()) putSession(m, false);
     app.feed = [];
@@ -188,8 +202,7 @@ function handle(type, data) {
       return;
     }
     case "pairing":
-      app.pairing = data;
-      app.on.pairing();
+      setPairing(data);
       return;
     case "removed":
       app.sessions.delete(data.id);
@@ -212,8 +225,7 @@ function handleOverview(type, data) {
       app.seenAt.set(data.id, Date.now());
       break;
     case "pairing":
-      app.pairing = data;
-      app.on.pairing();
+      setPairing(data);
       return;
     case "removed":
       app.sessions.delete(data.id);

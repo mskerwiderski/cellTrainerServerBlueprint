@@ -10,7 +10,7 @@ const LANG = DE ? "de" : "en";
 const beats = (n) => `${n} ${n === 1 ? "beat" : "beats"}`;
 const schlag = (n) => `${n} ${n === 1 ? "Schlag" : "Schläge"}`;
 const T = DE ? {
-  state: { live: "Live", paused: "Pause", lost: "Kein Signal", ended: "Beendet" },
+  state: { live: "Live", paused: "Pause", lost: "Kein Signal", ended: "Beendet", ready: "Verbunden" },
   kind: { warmup: "Einlaufen", cooldown: "Auslaufen", recovery: "Erholung", rest: "Pause", active: "Belastung" },
   own: { ride: { warmup: "Einfahren", cooldown: "Ausfahren" }, row: { warmup: "Einrudern", cooldown: "Ausrudern" } },
   sport: { run: "Laufen", ride: "Rad", row: "Rudern" },
@@ -52,10 +52,11 @@ const T = DE ? {
     locked: "Kopplung gesperrt: zu viele falsche Codes. In zehn Minuten geht es wieder.",
     pick: "Wen möchtest du sehen?", requests: "Alle Anfragen", details: "Details", noSession: "Noch keine Session", started: "Start",
   },
+  ready: (n) => [`${n} ist verbunden`, "Warte auf den Start der Session …"],
   wait: (n) => [`Warte auf ${n}`, "Sobald die nächste Session mit eingeschaltetem Live-Streaming startet, erscheint sie hier von selbst."],
   gone: ["Diese App ist nicht gekoppelt", "Sie wurde entkoppelt oder neu gekoppelt."], overview: "Übersicht",
 } : {
-  state: { live: "Live", paused: "Paused", lost: "No signal", ended: "Ended" },
+  state: { live: "Live", paused: "Paused", lost: "No signal", ended: "Ended", ready: "Connected" },
   kind: { warmup: "Warm-up", cooldown: "Cool-down", recovery: "Recovery", rest: "Rest", active: "Work" },
   own: {},
   sport: { run: "Run", ride: "Ride", row: "Row" },
@@ -97,6 +98,7 @@ const T = DE ? {
     locked: "Pairing is locked after too many wrong codes. Try again in ten minutes.",
     pick: "Who do you want to watch?", requests: "All requests", details: "Details", noSession: "No session yet", started: "Started",
   },
+  ready: (n) => [`${n} is connected`, "Waiting for the session to start …"],
   wait: (n) => [`Waiting for ${n}`, "The next session with live streaming switched on appears here by itself."],
   gone: ["This app is not paired", "It was unpaired, or paired again."], overview: "Overview",
 };
@@ -655,7 +657,7 @@ function startPage() {
   q("#hint").textContent = p.window === "locked" ? T.start.locked : !list.length ? T.start.none : p.window === "open" ? T.start.open : T.start.pick;
   q("#all-requests").textContent = T.start.requests;
   put(q("#users"), list.map((u) => {
-    const m = app.sessions.get(newestId(u.id)), st = !m ? "" : stateOf(m) === "silent" ? "lost" : stateOf(m);
+    const m = app.sessions.get(newestId(u.id)), st = waiting(u.id, m) ? "ready" : !m ? "" : stateOf(m) === "silent" ? "lost" : stateOf(m);
     const what = m ? [T.sport[m.sport], m.workout?.name, st === "ended" ? new Date(m.startedAt).toLocaleString(LANG, { dateStyle: "medium", timeStyle: "short" }) : ""].filter(Boolean).join(", ") : T.start.noSession;
     return `<div class="user"><a class="go" href="/u/${esc(u.id)}"><strong>${esc(u.name)}</strong><span class="dim">${esc(what)}</span></a>`
       + `<span class="n">${m ? `${clock(m.active)}<small>${fmt(m.dist, 2)} km</small>` : ""}</span><span class="st ${st}">${st ? T.state[st] : ""}</span>`
@@ -667,12 +669,17 @@ function startPage() {
 const wanted = new URLSearchParams(location.search).get("session");   // the details page links to one session
 let shownId = null;
 
+/** Live is on in the user's app and nothing runs yet: say so instead of showing the last session. */
+function waiting(pairing, m) {
+  return isReady(pairing) && (!m || ["ended", "silent"].includes(stateOf(m)));
+}
+
 function draw() {
-  const m = meta(), ready = !!(m && app.data);
+  const m = meta(), ready = !!(m && app.data) && !waiting(SCOPE, m);
   q("#stage").hidden = !ready;
   q("#wait").hidden = ready || !app.pairing || app.loading;
   if (!ready) {
-    const u = app.pairing?.pairings.find((y) => y.id === SCOPE), [head, text] = u ? T.wait(u.name) : T.gone;
+    const u = app.pairing?.pairings.find((y) => y.id === SCOPE), [head, text] = !u ? T.gone : waiting(SCOPE, m) ? T.ready(u.name) : T.wait(u.name);
     q("#wait h1").textContent = head; q("#wait p").textContent = text; q("#to-start").textContent = T.overview;
     return;
   }

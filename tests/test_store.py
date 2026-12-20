@@ -436,3 +436,33 @@ def test_rowing_split_zones_count_faster_as_higher(store):
     post(store, f"/v1/sessions/{SID}/samples", {"seq": 1, "samples": [sample(1, speed=15.0), sample(2, speed=10.0)]})
     seconds = [z["seconds"] for z in store.snapshot(PID, SID)["stats"]["zones"]["speed"]]
     assert seconds == [1, 0, 0, 0, 1, 0, 0]
+
+
+def test_standby_until_start_withdraw_or_silence(store, clock):
+    def standby(ready, auth=None):
+        return post(store, "/v1/standby", {"ready": ready}, auth)
+
+    def ready_for():
+        return next(p for p in store.pairing_status()["pairings"] if p["id"] == PID).get("readyFor")
+
+    assert standby(True, "Bearer nope").status == 401
+    assert standby("yes").status == 400
+    q = store.subscribe()
+    assert standby(True).status == 200
+    assert ready_for() == 0
+    assert ("pairing", store.pairing_status()) in [q.get_nowait() for _ in range(q.qsize())]
+    assert standby(False).status == 200
+    assert ready_for() is None
+    assert standby(True).status == 200
+    clock.now += 120
+    assert standby(True).status == 200        # the app's refresh
+    clock.now += 179
+    assert ready_for() == 179
+    clock.now += 1
+    assert ready_for() is None                # app gone without a word
+    assert standby(True).status == 200
+    assert start(store).status == 200
+    assert ready_for() is None                # the session took over
+    assert standby(True).status == 200
+    assert store.handle("DELETE", "/v1/pair", AUTH, b"").status == 200
+    assert store.ready == {}

@@ -26,6 +26,9 @@ screen completely, without scrolling: TV, laptop, tablet, phone.
   target, average, end and one-minute recovery. Without a workout: kilometres or splits.
 - **Body and technique**, time in zones and totals, as far as the app streams them.
 
+Once a user switches Live on in the app, before Start, their page and the start page say
+*connected — waiting for the session to start* instead of the last session.
+
 Colour always means one thing, the training zone. A pause, the end and a lost signal (no data for
 15 seconds) are said in words. The page speaks German or English, by the browser's language.
 
@@ -218,6 +221,7 @@ What the receiver does with the protocol's edge cases:
 | Unknown sample keys or event types | ignored, noted | Later protocol versions add fields without a new version |
 | No request for 5 minutes | shown as *silent* | App killed or phone offline; a session may never send `/end` |
 | `resume` after `/end` | session reopens | A stopped session can be continued in the app |
+| `POST /v1/standby` | `200`; *connected* until the session starts, `ready: false`, or 180 s without a refresh | The app refreshes every 60 s while it waits; a killed app sends nothing |
 
 Limits: at most 20 sessions per user (the oldest is dropped) and 6 hours of samples per session in
 memory; statistics always cover the whole session.

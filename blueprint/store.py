@@ -27,6 +27,10 @@ from .pairing import Pairing, display_name, pairing_id
 
 PROTOCOL_VERSION = 1
 
+# An app's standby (Live switched on, no session yet) ends after this without a refresh;
+# the app refreshes it every 60 s (PROTOCOL.md, "POST /v1/standby").
+STANDBY_SECONDS = 180
+
 # Every sample key protocol v1 defines. Anything else is reported in the feed
 # (and otherwise ignored, as the protocol asks receivers to do).
 KNOWN_SAMPLE_KEYS = {
@@ -245,6 +249,7 @@ class Store:
         self.clock = clock
         self.sessions: dict[tuple[str, str], Session] = {}
         self.feed: deque[dict] = deque(maxlen=feed_size)
+        self.ready: dict[str, float] = {}      # pairingId -> time of the last standby
         self._lock = threading.Lock()
         self._listeners: list[queue.Queue] = []
 
@@ -302,11 +307,14 @@ class Store:
                 {"kind": "ping", "pairing": pid, "note": "connection test"}
         if method == "DELETE" and path.endswith("/v1/pair"):
             note = self.pairing.unpair(device)
+            self.ready.pop(pid, None)
             for key in [k for k in self.sessions if k[0] == pid]:   # unpaired: the page goes too
                 del self.sessions[key]
                 self._publish("removed", {"pairing": pid, "id": key[1]})
-            self._publish("pairing", self.pairing.status())
+            self._publish("pairing", self._pairing_status())
             return Result(200, {}), {"kind": "unpair", "pairing": pid, "note": note}
+        if method == "POST" and path.endswith("/v1/standby"):
+            return self._standby(pid, body)
         if method != "POST":
             return Result(404, {"error": "not found"}), {"pairing": pid, "note": "unknown endpoint"}
 
@@ -346,6 +354,8 @@ class Store:
         gap = session is not None and seq > session.last_seq + 1
         if session is None:
             session = self._new_session(payload, now, device)
+            if self.ready.pop(pid, None) is not None:   # the session takes over from the standby
+                self._publish("pairing", self._pairing_status())
             record["note"] = f"new session, sport {session.sport}, groups {', '.join(session.groups)}"
             if session.profile:
                 record["note"] += ", with profile"
@@ -371,8 +381,33 @@ class Store:
         record = {"kind": "pair", "body": preview, "note": outcome.note}
         if outcome.status == 200:
             record["pairing"] = pairing_id(str(payload["deviceId"]))
-            self._publish("pairing", self.pairing.status())
+            self._publish("pairing", self._pairing_status())
         return Result(outcome.status, outcome.payload), record
+
+    def _standby(self, pid: str, body: bytes) -> tuple[Result, dict]:
+        try:
+            payload = json.loads(body or b"null")
+            ready = payload["ready"]
+            if not isinstance(ready, bool):
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            return Result(400, {"error": "missing ready"}), {"kind": "standby", "pairing": pid, "note": "invalid body"}
+        if ready:
+            self.ready[pid] = self.clock()
+        else:
+            self.ready.pop(pid, None)
+        self._publish("pairing", self._pairing_status())
+        note = "ready: the next session will be streamed" if ready else "standby withdrawn"
+        return Result(200, {}), {"kind": "standby", "pairing": pid, "body": payload, "note": note}
+
+    def _pairing_status(self) -> dict:
+        """Pairing status plus `readyFor` (seconds since the last standby) for apps in standby."""
+        status, now = self.pairing.status(), self.clock()
+        for p in status["pairings"]:
+            since = self.ready.get(p["id"])
+            if since is not None and now - since < STANDBY_SECONDS:
+                p["readyFor"] = round(now - since, 1)
+        return status
 
     def _new_session(self, payload: dict, now: float, device: dict) -> Session:
         session = Session(payload, now, self.max_samples, device)
@@ -448,7 +483,7 @@ class Store:
 
     def pairing_status(self) -> dict:
         with self._lock:
-            return self.pairing.status()
+            return self._pairing_status()
 
     def recent_feed(self, pid: str | None = None) -> list[dict]:
         with self._lock:

@@ -7,7 +7,8 @@ Status: a copy of `docs/live-protocol.md` in the cellTrainer repository, which s
 authoritative. Implemented in the app and in this receiver, including **pairing**, the
 **`profile` group** and **several pairings per receiver** (all 2026-12-07), and receivers **on
 the local network** (pinned self-signed certificate or plain `http`) with pairing by **QR code**
-(2026-12-08), and **workout targets**, plan changes and the end of a workout (2026-12-12).
+(2026-12-08), and **workout targets**, plan changes and the end of a workout (2026-12-12), and **standby** while the app waits for the session
+to start (2026-12-20).
 
 ## Transport
 
@@ -175,6 +176,24 @@ The app calls it from the settings screen ("Test") and every time the user switc
 on. Streaming is switched on per session: the switch turns itself off when a session ends and
 after the app starts, and turns on only after a successful ping. A `401` here tells the app that
 the receiver no longer knows this pairing; the app forgets it and asks the user to pair again.
+
+### `POST /v1/standby` — ready for the next session (optional)
+
+```json
+{ "ready": true }
+```
+
+The user switched Live on in the app (after a successful ping) and has not started the session
+yet. A receiver may say so, e.g. "Mia is connected — waiting for the session to start".
+`{"ready": false}` withdraws it: the user switched Live off again, unpaired, or another user
+profile took over.
+
+- No `seq`: not part of a session. The app ignores the answer, so a receiver without this
+  endpoint answers `404` and loses nothing.
+- The app repeats `ready: true` every 60 s while it waits, in the foreground only. A receiver
+  forgets a standby after **180 s** without one (app killed, in the background, network gone),
+  when that pairing starts a session, and on unpair.
+- `200` on success, `400` without a boolean `ready`, `401` as everywhere.
 
 ### `POST /v1/sessions` — session start
 
