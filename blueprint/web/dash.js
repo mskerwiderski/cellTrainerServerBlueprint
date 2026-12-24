@@ -24,7 +24,7 @@ const T = DE ? {
   above: "über dem Ziel", below: "unter dem Ziel", tooFast: "schneller als geplant", tooSlow: "langsamer als geplant",
   by: (v, x) => `${v} je ${x}`, overlaid: ", übereinandergelegt", toTarget: "zum Ziel", end: "Ende", after: "nach 1 min",
   running: "läuft", work: "Belastung", recovery: "Erholung", sincePart: "Zeit seit Beginn",
-  zones: { hr: "Zeit in Zonen", power: "Zeit in Leistungszonen", speed: "Zeit in Tempozonen" },
+  zones: { hr: "Zeit in Herzfrequenzzonen", power: "Zeit in Leistungszonen", speed: "Zeit in Tempozonen" },
   climbed: "m bergauf", mark: "DFA α1, Marke", session: "Verlauf der Session", minutes: "min",
   m: { dfa: "DFA α1", smo2: "SmO₂", power: "Leistung", speed: "Tempo", cadence: "Kadenz", stride: "Schrittlänge",
     coreTemp: "Kerntemperatur", glucose: "Glukose", incline: "Steigung", rmssd: "RMSSD", hsi: "Hitzebelastung", roomTemp: "Raumtemperatur" },
@@ -70,7 +70,7 @@ const T = DE ? {
   above: "above target", below: "below target", tooFast: "faster than planned", tooSlow: "slower than planned",
   by: (v, x) => `${v} by ${x.toLowerCase()}`, overlaid: ", overlaid", toTarget: "vs target", end: "End", after: "after 1 min",
   running: "running", work: "Work", recovery: "Recovery", sincePart: "Time since its start",
-  zones: { hr: "Time in zones", power: "Time in power zones", speed: "Time in pace zones" },
+  zones: { hr: "Time in heart rate zones", power: "Time in power zones", speed: "Time in pace zones" },
   climbed: "m climbed", mark: "DFA α1, mark", session: "The session so far", minutes: "min",
   m: { dfa: "DFA α1", smo2: "SmO₂", power: "Power", speed: "Speed", cadence: "Cadence", stride: "Step length",
     coreTemp: "Core temp.", glucose: "Glucose", incline: "Incline", rmssd: "RMSSD", hsi: "Heat strain", roomTemp: "Room temp." },
@@ -210,7 +210,7 @@ function model(m) {
     if (next - r.run.end < 60) r.rec = undefined;        // no full minute of recovery
   });
 
-  const z = app.data.stats.zones || {}, zoneKey = z.hr ? "hr" : z[L.key] ? L.key : null;
+  const z = app.data.stats.zones || {}, zoneKey = zoneOrder(m.sport, L.key).find((k) => z[k] && has(k)) || null;
   return { m, S, x, n, ended, state, quiet, plan, runs, cur, ahead, work, reps, L, has, zones: z, zoneKey, total: work ? Math.max(reps.length, planned(work)) : 0 };
 }
 
@@ -329,6 +329,22 @@ function fit(text) {
 }
 
 // ---------------------------------------------------------------- zones
+/** Which zones colour the session: pace when running, watts when riding, what leads the screen when
+ *  rowing. Heart rate only without those. The power zones of a run are the bike's: never used there. */
+const zoneOrder = (sport, lead) => sport === "run" ? ["speed", "hr"] : sport === "ride" ? ["power", "hr"]
+  : lead === "power" ? ["power", "speed", "hr"] : ["speed", "power", "hr"];
+/** "Zone 4" for the value on screen; "" where heart rate has its own card. */
+const zoneNow = (M) => {
+  const k = M.zoneKey, v = k === "power" ? mean(M.S.slice(-3), "power") : M.x[k];
+  if (!k || (k === "hr" && M.L.key !== "hr") || M.state === "paused" || !isNum(v) || v <= .5) return "";
+  return T.zone(M.zones[k][zoneIndex(M.zones[k], v)].label);
+};
+/** Seven segments with a marker at the value. */
+const zoneMeter = (Z, v, top) => {
+  const edge = [Z[0].to * .73, ...Z.slice(0, 6).map((z) => z.to), top], i = zoneIndex(Z, v);
+  const pos = Math.max(0, Math.min(100, (v - edge[0]) / (edge[7] - edge[0]) * 100));
+  return Z.map((z, k) => `<span style="flex:${Math.max(0, edge[k + 1] - edge[k])};background:${zoneColor(Z, k)};opacity:${k === i ? 1 : .3}"></span>`).join("") + `<b style="left:${pos.toFixed(1)}%"></b>`;
+};
 /** Index 0…6 of the value's zone; a value equal to a bound belongs to the lower one. */
 const zoneIndex = (zones, v) => { const i = zones.findIndex((z) => z.to == null || v <= z.to); return i < 0 ? 6 : i; };
 const zoneColor = (zones, i) => {
@@ -360,11 +376,13 @@ function leadCard(M) {
   if (M.ended) return card("v1", T.avg(L.name), L.f(all), L.unit, "", M.work ? `<b>${esc(T.intervals(M.reps.filter((r) => r.a.length).length))}</b>` : "");
   const v = M.state === "paused" ? null : L.key === "power" ? mean(S.slice(-3), "power") : x[L.key];
   const goal = cur ? goalAt(cur.step, L, left(M).frac || 0) : null, ref = goal ?? (cur ? null : all), moving = isNum(v) && v > .5;
-  if (!ref) return card("v1", L.name, moving ? L.f(v) : "–", L.unit, "", isNum(all) ? pair(`${T.average} ${L.f(all)}`) : "");
+  const name = [L.name, zoneNow(M)].filter(Boolean).join(" · "), Z = goal == null && M.zoneKey === L.key ? M.zones[L.key] : null;
+  if (!ref) return card("v1", name, moving ? L.f(v) : "–", L.unit, "", isNum(all) ? pair(`${T.average} ${L.f(all)}`) : "");
   const tol = .02, span = .12, side = 50 - tol / span * 50, pos = Math.max(0, Math.min(100, 50 + ((v || 0) / ref - 1) / span * 50));
   const o = moving ? L.off(v, ref) : 0;
   const how = !moving ? T.stopped : !o || Math.abs(v / ref - 1) <= .004 ? (goal == null ? "" : T.exact) : `${fmt(Math.abs(o), L.du === "km/h" ? 1 : 0)} ${L.du} ${L.word(o)}`;
-  card("v1", L.name, moving ? L.f(v) : "–", L.unit,
+  card("v1", name, moving ? L.f(v) : "–", L.unit,
+    Z && moving ? zoneMeter(Z, v, L.key === "hr" ? Math.max(M.m.profile?.maxHr || 0, Z[5].to) + 4 : Z[5].to * 1.1) :
     `<span style="flex:${side}"></span><span style="flex:${100 - 2 * side};background:var(--faint)"></span><span style="flex:${side}"></span>${moving ? `<b style="left:${pos.toFixed(1)}%"></b>` : ""}`,
     pair(`${goal == null ? T.average : T.target} ${L.f(ref)}`, how));
 }
@@ -373,13 +391,11 @@ function heartCard(M) {
   const el = q("#v2");
   el.hidden = !M.has("hr") || M.L.key === "hr";
   if (el.hidden) return;
-  const v = M.ended ? mean(M.S, "hr") : M.x.hr, Z = M.zones.hr, max = M.m.profile?.maxHr;
+  const v = M.ended ? mean(M.S, "hr") : M.x.hr, Z = M.zoneKey === "hr" ? M.zones.hr : null, max = M.m.profile?.maxHr;   // colour means one kind of zone only
   let meter = "", note = isNum(max) && isNum(v) ? pair(T.ofMax(fmt(v / max * 100))) : "";
   if (Z && isNum(v)) {
-    const edge = [Z[0].to * .73, ...Z.slice(0, 6).map((z) => z.to), Math.max(max || 0, Z[5].to) + 4], i = zoneIndex(Z, v);
-    const pos = Math.max(0, Math.min(100, (v - edge[0]) / (edge[7] - edge[0]) * 100));
-    meter = Z.map((z, k) => `<span style="flex:${Math.max(0, edge[k + 1] - edge[k])};background:${zoneColor(Z, k)};opacity:${k === i ? 1 : .3}"></span>`).join("") + `<b style="left:${pos.toFixed(1)}%"></b>`;
-    note = pair(T.zone(Z[i].label), isNum(max) ? T.ofMax(fmt(v / max * 100)) : "");
+    meter = zoneMeter(Z, v, Math.max(max || 0, Z[5].to) + 4);
+    note = pair(T.zone(Z[zoneIndex(Z, v)].label), isNum(max) ? T.ofMax(fmt(v / max * 100)) : "");
   }
   card("v2", M.ended ? T.avg(T.hr) : T.hr, fmt(v), "bpm", meter, note);
 }
@@ -638,10 +654,11 @@ function tip(px) {
   const { M, l, W, n, total } = geo, t = (px - l) / (W - l - 2) * total, s = M.S[bisect(M.S, t)];
   if (t < 0 || t > n || !s) { el.style.display = "none"; return hair.setAttribute("visibility", "hidden"); }
   hair.setAttribute("x1", px); hair.setAttribute("x2", px); hair.setAttribute("visibility", "visible");
-  const r = M.runs.find((y) => t >= y.start && t < (y.end ?? Infinity)), Z = M.zones.hr, lines = [];
+  const r = M.runs.find((y) => t >= y.start && t < (y.end ?? Infinity)), Z = M.zones[M.zoneKey], lines = [];
+  const zone = (k) => Z && k === M.zoneKey && s[k] > 0 ? `, ${esc(T.zone(Z[zoneIndex(Z, s[k])].label))}` : "";
   lines.push(`<b>${clock(t)}</b> ${r ? esc(nameOf(r.step, M)) : ""}${r?.rep ? ` ${r.rep.i + 1}` : ""}`);
-  if (isNum(s[M.L.key])) lines.push(`${M.L.name} ${M.L.f(s[M.L.key])} ${M.L.unit}`);
-  if (isNum(s.hr) && M.L.key !== "hr") lines.push(`${T.hr} ${fmt(s.hr)}${Z ? `, ${esc(T.zone(Z[zoneIndex(Z, s.hr)].label))}` : ""}`);
+  if (isNum(s[M.L.key])) lines.push(`${M.L.name} ${M.L.f(s[M.L.key])} ${M.L.unit}${zone(M.L.key)}`);
+  if (isNum(s.hr) && M.L.key !== "hr") lines.push(`${T.hr} ${fmt(s.hr)}${zone("hr")}`);
   if (isNum(s.dfa)) lines.push(`DFA α1 ${fmt(s.dfa, 2)}`);
   put(el, lines.join("<br>"));
   el.style.display = "block"; el.style.top = "8px"; el.style.left = `${Math.min(px + 12, W - el.offsetWidth - 4)}px`;

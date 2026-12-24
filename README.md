@@ -19,8 +19,8 @@ screen completely, without scrolling: TV, laptop, tablet, phone.
 - **One sentence** says how it is going: on target or not, heart rate against the last interval,
   how far it fell in the recovery. It follows fixed rules in `dash.js`.
 - **Three numbers**: pace, power or split against the target of the current step (without a
-  workout, against the session average), heart rate with its zone, and what is left of the step.
-- **The session as a landscape**: what is done, coloured by heart rate zone, and the steps still
+  workout, against the session average) with its zone, heart rate, and what is left of the step.
+- **The session as a landscape**: what is done, coloured by training zone, and the steps still
   to come, with heart rate and DFA α1 on the same time axis. Point at it for the values.
 - **The intervals on top of each other**, heart rate from the start of each, and a table with
   target, average, end and one-minute recovery. Without a workout: kilometres or splits.
@@ -29,7 +29,8 @@ screen completely, without scrolling: TV, laptop, tablet, phone.
 Once a user switches Live on in the app, before Start, their page and the start page say
 *connected — waiting for the session to start* instead of the last session.
 
-Colour always means one thing, the training zone. A pause, the end and a lost signal (no data for
+Colour always means one thing, the training zone: pace zones for a run, power zones for a ride,
+power or split zones for rowing, heart rate zones only when the app sent none of these. A pause, the end and a lost signal (no data for
 15 seconds) are said in words. The page speaks German or English, by the browser's language.
 
 Behind it, for developers, `/u/<pairingId>/details` and `/requests`:
