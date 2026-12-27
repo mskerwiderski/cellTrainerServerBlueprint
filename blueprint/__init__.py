@@ -1,3 +1,3 @@
 """Reference receiver and live viewer for the cellTrainer Live Protocol v1."""
 
-__version__ = "0.7.1"
+__version__ = "0.8.0"

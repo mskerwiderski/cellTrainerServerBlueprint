@@ -41,8 +41,9 @@ to start (2026-12-20).
 - The app sends **one request at a time per session** and waits for its answer before the next.
   Requests therefore arrive in order.
 - Samples are recorded once per second and sent at once; what is recorded while a request is
-  under way leaves with the next one. After a network outage the app drains its buffer in requests of **at most 120 samples**. It buffers at most ~5 minutes; older
-  samples are dropped (the app counts them, see `/end`).
+  under way leaves with the next one. The app keeps
+  **everything of the running session** in memory. After an outage of any length it sends what is
+  missing, in order, in requests of **at most 120 samples**; events keep their place between them.
 
 ## Sequence numbers and idempotency
 
@@ -51,8 +52,8 @@ grows by 1 per request — across all request types of that session.
 
 - A request whose `seq` the server has already seen is a **retry**: answer `2xx` and ignore it.
 - A gap (`seq` > last + 1) can only mean the server lost state; accept it and continue.
-- `POST /v1/sessions` may arrive again for the same `sessionId` (app restart after a crash
-  recovery, or after a `404`). Treat it as idempotent.
+- `POST /v1/sessions` may arrive again for the same `sessionId` (after a `404`). Treat it as
+  idempotent. `seq` goes on counting, so after a `404` the first request is not `0`.
 
 ## Responses the app understands
 
@@ -60,9 +61,9 @@ grows by 1 per request — across all request types of that session.
 |---|---|
 | `2xx` | delivered, continue |
 | `401`, `403` | not paired (any more): stop streaming for this session, show "pair again" |
-| `404` on a session URL | re-send `POST /v1/sessions` for this session, then retry |
+| `404` on a session URL | the receiver lost the session: send **all of it again**, from `POST /v1/sessions` on, with every sample, step and lap so far. A `404` right after a session start is retried with backoff |
 | `413` | split the batch in half and retry |
-| `429`, `5xx`, network error | keep buffering, retry with exponential backoff (1 s, at most 10 s), honour `Retry-After` |
+| `429`, `5xx`, network error | keep everything, retry with exponential backoff (1 s, at most 10 s), honour `Retry-After` |
 | anything else `4xx` | drop that request, continue with the next |
 
 ## Pairing
@@ -216,7 +217,7 @@ profile took over.
   before the first sample.
 - `workout`: present only when a structured workout is loaded; see [Workout](#workout).
 - `profile`: present only when the group `profile` is enabled; see [Profile](#profile). Sent with
-  every session start, including a re-announce after `404`.
+  every session start, including the one after a `404`.
 
 ### `POST /v1/sessions/{sessionId}/samples`
 
@@ -263,7 +264,11 @@ Lap summary keys: `index` (1-based), `label`, `start`, `end` (active seconds), `
 }
 ```
 
-Sent when the session stops. A receiver must also cope with sessions that never end (app
+Sent when the session stops. `droppedSamples` is always `0` since build 193; older builds kept only
+~5 minutes during an outage and counted the samples they lost. A receiver should show such a hole
+as a hole, not as a line.
+
+A receiver must also cope with sessions that never end (app
 killed, phone out of battery) — e.g. treat a session as ended after some minutes of silence.
 
 A stopped session can be continued in the app. Then a `resume` event and further samples

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#101112">
+  <meta name="theme-color" content="#0c0d0e">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="cT Live">
@@ -29,16 +29,14 @@
 <!-- "/u/<pairingId>": the dashboard -->
 <div id="stage" hidden><main id="dash">
   <header id="head"><h1 id="who"><a href="/"></a></h1><p id="plan"></p><span class="n" id="time"></span><span class="n" id="dist"></span><span id="state" role="status"><i></i><span></span></span></header>
-  <p id="say"></p>
-  <section id="now">
+  <section id="moment" class="panel"><p id="say"></p><div id="now">
     <div id="v1"><h2></h2><div class="n big"></div><div class="meter"></div><p class="note"></p></div>
     <div id="v2"><h2></h2><div class="n big"></div><div class="meter"></div><p class="note"></p></div>
     <div id="v3"><h2></h2><div class="n big"></div><div class="meter"></div><p class="note"></p></div>
-  </section>
-  <section id="land"><svg role="img"></svg><div id="tip"></div></section>
-  <aside id="side"><h2></h2><div id="over"><svg role="img"></svg></div><table id="reps"></table></aside>
-  <section id="body"></section>
-  <footer id="foot"><span id="zname"></span><div id="zones"></div><span id="tots" style="display:contents"></span></footer>
+  </div></section>
+  <section id="land" class="panel"><svg role="img"></svg><div id="tip"></div></section>
+  <aside id="side" class="panel"><h2></h2><p class="dim"></p><div id="over"><svg role="img"></svg></div><table id="reps"></table></aside>
+  <section id="low" class="panel"><div id="body"></div><footer id="foot"><span id="zname"></span><div id="zones"></div><span id="tots" style="display:contents"></span></footer></section>
 </main></div>
 <script src="/live.js?v={{version}}" defer></script>
 <script src="/dash.js?v={{version}}" defer></script>

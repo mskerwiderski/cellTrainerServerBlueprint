@@ -21,9 +21,12 @@ screen completely, without scrolling: TV, laptop, tablet, phone.
 - **Three numbers**: pace, power or split against the target of the current step (without a
   workout, against the session average) with its zone, heart rate, and what is left of the step.
 - **The session as a landscape**: what is done, coloured by training zone, and the steps still
-  to come, with heart rate and DFA α1 on the same time axis. Point at it for the values.
-- **The intervals on top of each other**, heart rate from the start of each, and a table with
-  target, average, end and one-minute recovery. Without a workout: kilometres or splits.
+  to come, with heart rate and DFA α1 on the same time axis. Point at it for the values. Seconds that
+  never arrived stay a hatched hole.
+- **The intervals that belong together on top of each other** (a set, a pyramid, all overs of an
+  over/under), heart rate from the start of each, and a table with average, distance to the target
+  and one-minute recovery. Before the first interval: the planned workout. One long block or no
+  workout: kilometres or splits.
 - **Body and technique**, time in zones and totals, as far as the app streams them.
 
 Once a user switches Live on in the app, before Start, their page and the start page say
@@ -65,7 +68,7 @@ It prints a token for the next runs (`--token …`), so it doesn't need a new co
 `tools/simulate.py --help` lists more options (`--user` for the name on its page, `--sport ride`,
 `--minutes`, `--groups speed,heartRate` for an app that streams less, `--no-workout`,
 `--no-pause`, `--no-profile`). The simulator is also a client-side example of the protocol: pairing, `seq`
-across all requests, the same body on a retry, re-announce after `404`, half the batch after
+across all requests, the same body on a retry, the whole session again after `404`, half the batch after
 `413`.
 
 ### Pairing
@@ -217,7 +220,7 @@ What the receiver does with the protocol's edge cases:
 | Wrong pairing code | `401`; after 5, `429` until the window expires | Guessing a 40-bit code online is hopeless |
 | `seq` already seen | `200`, ignored | It is a retry of a request whose answer got lost |
 | `seq` jumps ahead | `200`, noted | Only a receiver that lost state causes gaps; carry on |
-| Unknown session (e.g. after a restart) | `404` | The app re-announces the session and continues |
+| Unknown session (e.g. after a restart) | `404` | The app sends the whole session again and continues |
 | Body over 1 MB | `413` | The app halves the batch |
 | Unknown sample keys or event types | ignored, noted | Later protocol versions add fields without a new version |
 | No request for 5 minutes | shown as *silent* | App killed or phone offline; a session may never send `/end` |

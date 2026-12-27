@@ -22,8 +22,8 @@ const T = DE ? {
   part: { run: "Kilometer", ride: "Abschnitt", row: "Abschnitt" }, toGo: (x) => `Noch ${x}`,
   faster: "schneller", slower: "langsamer", more: "mehr", less: "weniger",
   above: "über dem Ziel", below: "unter dem Ziel", tooFast: "schneller als geplant", tooSlow: "langsamer als geplant",
-  by: (v, x) => `${v} je ${x}`, overlaid: ", übereinandergelegt", toTarget: "zum Ziel", end: "Ende", after: "nach 1 min",
-  running: "läuft", work: "Belastung", recovery: "Erholung", sincePart: "Zeit seit Beginn",
+  by: (v, x) => `${v} je ${x}`, overlaid: ", übereinandergelegt", planned: "Geplantes Training", no: "Nr.", length: "Länge", toTarget: "± Ziel", end: "Ende", after: "nach 1′", noData: "keine Daten",
+  running: "läuft", recovery: "Erholung",
   zones: { hr: "Zeit in Herzfrequenzzonen", power: "Zeit in Leistungszonen", speed: "Zeit in Tempozonen" },
   climbed: "m bergauf", mark: "DFA α1, Marke", session: "Verlauf der Session", minutes: "min",
   m: { dfa: "DFA α1", smo2: "SmO₂", power: "Leistung", speed: "Tempo", cadence: "Kadenz", stride: "Schrittlänge",
@@ -43,7 +43,7 @@ const T = DE ? {
     onTarget: "im Ziel", off: (n, u, w) => `${u === "s/km" || u === "s" ? "läuft" : "liegt"} ${n} ${u} ${w}`,
     hr: (hr) => `, Puls bei ${hr}`,
     cmp: (d, what) => d > 1 ? `, Puls ${schlag(d)} höher als ${what}` : d < -1 ? `, Puls ${schlag(-d)} niedriger als ${what}` : `, Puls wie ${what}`,
-    lastRep: "im letzten", part: (p, i) => `bei ${p} ${i}`,
+    lastRep: "im letzten", inRep: (i) => `in Intervall ${i}`, part: (p, i) => `bei ${p} ${i}`,
     going: "Die Session läuft.",
   },
   start: {
@@ -68,8 +68,8 @@ const T = DE ? {
   part: { run: "Kilometre", ride: "Split", row: "Split" }, toGo: (x) => `${x} to go`,
   faster: "faster", slower: "slower", more: "more", less: "less",
   above: "above target", below: "below target", tooFast: "faster than planned", tooSlow: "slower than planned",
-  by: (v, x) => `${v} by ${x.toLowerCase()}`, overlaid: ", overlaid", toTarget: "vs target", end: "End", after: "after 1 min",
-  running: "running", work: "Work", recovery: "Recovery", sincePart: "Time since its start",
+  by: (v, x) => `${v} by ${x.toLowerCase()}`, overlaid: ", overlaid", planned: "Planned workout", no: "No.", length: "Length", toTarget: "± target", end: "End", after: "after 1′", noData: "no data",
+  running: "running", recovery: "Recovery",
   zones: { hr: "Time in heart rate zones", power: "Time in power zones", speed: "Time in pace zones" },
   climbed: "m climbed", mark: "DFA α1, mark", session: "The session so far", minutes: "min",
   m: { dfa: "DFA α1", smo2: "SmO₂", power: "Power", speed: "Speed", cadence: "Cadence", stride: "Step length",
@@ -89,7 +89,7 @@ const T = DE ? {
     onTarget: "on target", off: (n, u, w) => `is ${n} ${u} ${w}`,
     hr: (hr) => `, heart rate ${hr}`,
     cmp: (d, what) => d > 1 ? `, heart rate ${beats(d)} higher than ${what}` : d < -1 ? `, heart rate ${beats(-d)} lower than ${what}` : `, heart rate as ${what}`,
-    lastRep: "in the last one", part: (p, i) => `in ${p.toLowerCase()} ${i}`,
+    lastRep: "in the last one", inRep: (i) => `in interval ${i}`, part: (p, i) => `in ${p.toLowerCase()} ${i}`,
     going: "The session is running.",
   },
   start: {
@@ -123,7 +123,7 @@ const path = (pts) => pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)} ${p[
 const perKm = (key, unit, total) => ({
   key, unit, f: (v) => v > 0.5 ? clock(total / v) : "–",
   off: (v, g) => Math.round(total / v - total / g), word: (o) => o < 0 ? T.faster : T.slower, verdict: (o) => o < 0 ? T.tooFast : T.tooSlow,
-  ticks: (total === 3600 ? [150, 180, 210, 240, 270, 300, 360, 450, 600, 900] : [80, 90, 100, 110, 120, 135, 150, 180, 240]).map((s) => total / s),
+  ticks: (total === 3600 ? [150, 180, 210, 240, 270, 300, 330, 360, 390, 420, 480, 540, 600, 900] : [80, 90, 100, 110, 120, 135, 150, 180, 240]).map((s) => total / s),
 });
 const plain = (key, unit, d, step) => ({
   key, unit, f: (v) => fmt(v, d), off: (v, g) => +(v - g).toFixed(d), word: (o) => o > 0 ? T.more : T.less, verdict: (o) => o > 0 ? T.above : T.below,
@@ -141,8 +141,13 @@ function leadOf(sport, steps, has) {
 
 // ---------------------------------------------------------------- the session as the page needs it
 const LABEL = { "Warm Up": "warmup", "Cool Down": "cooldown", Interval: "interval", Recovery: "recovery", Rest: "rest", "Warm-up": "warmup", "Cool-down": "cooldown" };
-const kindOf = (s) => s.type || LABEL[s.label] || "active";
+const kindOf = (s) => {
+  const k = s.type || LABEL[s.label] || "active";
+  return k === "rest" && Math.max(s.target?.speed || 0, s.target?.power || 0) > 0 ? "recovery" : k;   // easy going, not standing still
+};
+const isEasy = (s) => ["recovery", "rest", "cooldown"].includes(kindOf(s));
 const SIGNAL_SECONDS = 15;   // the app sends every second; longer silence is worth saying
+const GAP_SECONDS = 10;      // without a sample for longer the charts show a hole
 let cursor = 0;              // active seconds on screen: after an outage the clock runs fast instead of jumping
 
 /** First sample at or after the time `iso`. */
@@ -164,6 +169,31 @@ const withPace = (S) => S.map((s, i) => {
   const b = S[Math.max(0, i - 20)];
   return { ...s, speed: s.active > b.active ? (s.dist - b.dist) / (s.active - b.active) * 3600 : null };
 });
+
+/** Which intervals may lie on top of each other: curves say something only among efforts that ask for the
+ *  same thing. Per effort the positions of its set. In this order: equal neighbours (3 × 5 min); neighbours
+ *  with one target and different lengths (2-4-6-4-2); equal ones apart from each other (all "overs" of
+ *  over-unders); neighbours of one length with different targets. What is left stands alone. */
+function repSets(E) {
+  const near = (a, b) => a == null || b == null ? a == null && b == null : Math.abs(a - b) <= Math.abs(a) * .01;
+  const sameLength = (a, b) => a.isDistance === b.isDistance && Math.abs(a.len - b.len) <= Math.max(1, a.len * .02);
+  const sameTarget = (a, b) => near(a.from, b.from) && near(a.to, b.to), equal = (a, b) => sameLength(a, b) && sameTarget(a, b);
+  const set = E.map(() => null), join = (list) => { if (list.length > 1) for (const i of list) set[i] = list; };
+  const neighbours = (belongs) => {
+    let run = [];
+    for (let i = 0; i < E.length; i++) {
+      if (!set[i] && run.length && belongs(E[run[run.length - 1]], E[i])) { run.push(i); continue; }
+      join(run);
+      run = set[i] ? [] : [i];
+    }
+    join(run);
+  };
+  neighbours(equal);
+  neighbours((a, b) => a.from != null && sameTarget(a, b));
+  for (let i = 0; i < E.length; i++) if (!set[i]) join([...E.keys()].filter((k) => !set[k] && equal(E[k], E[i])));
+  neighbours((a, b) => a.len > 0 && sameLength(a, b));
+  return E.map((_, i) => set[i] || [i]);
+}
 
 function model(m) {
   const bare = !["speed", "power", "hr"].some((k) => app.data.stats.metrics[k]);
@@ -198,49 +228,74 @@ function model(m) {
   const planned = (k) => plan.filter((s) => kindOf(s) === k).length;
   const work = ["interval", "active"].find((k) => Math.max(count(k), planned(k)) >= 2) || null;
   const L = leadOf(m.sport, plan.length ? plan : steps, has);
-  const reps = work ? [
-    ...runs.filter((r) => kindOf(r.step) === work),
-    ...ahead.filter((s) => kindOf(s) === work).map((step) => ({ step })),
-  ].map((r, i) => rep(S, r, i, n, L)) : splits(S, m.sport, n, L);
-  reps.forEach((r, i) => {
-    if (r.run) r.run.rep = r;
-    const next = work && reps[i + 1]?.run?.start;        // the curve ends where the next interval starts
-    if (next == null || r.run?.end == null) return;
-    r.all = r.all.filter((s) => s.active <= next);
-    if (next - r.run.end < 60) r.rec = undefined;        // no full minute of recovery
-  });
+  let reps, sets, block = null;
+  if (work) {
+    const easyAfter = (i) => { let t = 0; for (const s of steps.slice(i + 1)) { if (!isEasy(s)) break; t += s.duration || 0; } return t; };
+    reps = [];
+    steps.forEach((step, i) => {
+      if (kindOf(step) !== work) return;
+      // It recovers as long as easy steps follow, not in the next effort.
+      const r = rep(S, runs[i] || { step }, reps.length, n, L, runs.slice(i + 1).find((y) => !isEasy(y.step))?.start ?? n);
+      r.easyLen = easyAfter(i);
+      r.easy = Math.min(120, r.easyLen);
+      if (runs[i]) runs[i].rep = r;
+      reps.push(r);
+    });
+    sets = repSets(reps.map(({ step }) => ({ len: step.distance ?? step.duration ?? 0, isDistance: isNum(step.distance), from: goalAt(step, L, 0), to: goalAt(step, L, 1) })));
+  } else {
+    // One long effort: its own kilometres. A single step over the whole session is no block.
+    const effort = runs.slice().reverse().find((r) => ["interval", "active"].includes(kindOf(r.step)));
+    const part = effort ? S.slice(bisect(S, effort.start + 1), bisect(S, (effort.end ?? n) + .001)) : S;
+    if (effort && part.length > 1 && steps.length > 1) block = effort.step;
+    reps = splits(block ? part : S, m.sport, L, block && part[0] !== S[0] ? part[0].dist : 0);
+    const tail = reps[reps.length - 1];
+    if (block && effort.end != null && tail?.open) { tail.open = false; tail.cut = true; }      // the block is over, its last kilometre stays short
+    sets = reps.map(() => [...reps.keys()]);
+  }
+  const gaps = [];               // the receiver was away and an older app did not fill it in
+  for (let i = 1; i < S.length; i++) if (S[i].active - S[i - 1].active > GAP_SECONDS) gaps.push([S[i - 1].active, S[i].active]);
 
   const z = app.data.stats.zones || {}, zoneKey = zoneOrder(m.sport, L.key).find((k) => z[k] && has(k)) || null;
-  return { m, S, x, n, ended, state, quiet, plan, runs, cur, ahead, work, reps, L, has, zones: z, zoneKey, total: work ? Math.max(reps.length, planned(work)) : 0 };
+  return { m, S, x, n, ended, state, quiet, plan, runs, cur, ahead, work, reps, sets, block, gaps, L, has, zones: z, zoneKey, total: work ? Math.max(reps.length, planned(work)) : 0 };
 }
 
-/** One interval: what was planned, what came out, and the recovery behind it. */
-function rep(S, r, i, n, L) {
-  const step = r.step, goal = step.target?.[L.key], end2 = step.target?.[L.key + "End"];
-  const out = { i, goal: isNum(goal) && isNum(end2) ? (goal + end2) / 2 : goal, len: step.duration || 0, step, a: [], all: [], run: r };
+/** The intervals shown on top of each other: those comparable with the running one, or the last one.
+ *  At the end the set that took the longest. */
+function comparable(M) {
+  const on = M.reps.filter((r) => r.a.length > 1), time = (r) => M.sets[r.i].reduce((t, i) => t + M.reps[i].a.length, 0);
+  const anchor = M.ended ? on.reduce((a, r) => !a || time(r) > time(a) ? r : a, null) : on[on.length - 1];
+  return anchor ? M.sets[anchor.i].map((i) => M.reps[i]) : [];
+}
+/** The one before `r` that asked for the same. */
+const previous = (M, r) => M.reps[M.sets[r.i].filter((i) => i < r.i && M.reps[i].a.length).pop()];
+
+/** One interval: what was planned, what came out, and the recovery behind it (two minutes at most, until `easyEnd`). */
+function rep(S, r, i, n, L, easyEnd) {
+  const step = r.step, out = { i, goal: goalAt(step, L, .5), len: step.duration || 0, dist: isNum(step.distance) ? step.distance : null, step, a: [], all: [], run: r };
   if (r.start == null) return out;
   const end = r.end ?? n, from = bisect(S, r.start + 1), to = bisect(S, end + 1);
   out.a = S.slice(from, to);
-  out.all = S.slice(from, bisect(S, end + 121));
+  out.all = S.slice(from, Math.max(to, bisect(S, Math.min(end + 120, easyEnd) + .001)));
   out.open = r.end == null;
+  out.cut = !!r.cut;
   const skip = Math.min(20, (end - r.start) * .1);      // the belt and the legs need a moment
   out.main = mean(out.a.filter((s) => s.active > r.start + skip), L.key);
   out.hr = mean(out.a, "hr");
   out.endHr = out.a[out.a.length - 1]?.hr;
   const later = S[bisect(S, end + 60)];
-  if (!out.open && later && isNum(later.hr) && isNum(out.endHr)) out.rec = out.endHr - later.hr;
+  if (!out.open && easyEnd >= end + 60 && later && isNum(later.hr) && isNum(out.endHr)) out.rec = out.endHr - later.hr;
   return out;
 }
 
-/** Without intervals: kilometres (500 m rowing, 5 km riding). */
+/** Without intervals: kilometres (500 m rowing, 5 km riding), counted from `origin`. */
 const PART = { run: 1, row: .5, ride: 5 };
-function splits(S, sport, n, L) {
+function splits(S, sport, L, origin) {
   const size = PART[sport] || 1, out = [];
   for (let from = 0, i = 0; from < S.length; i++) {
     let to = from;
-    while (to < S.length && S[to].dist < (i + 1) * size) to++;
+    while (to < S.length && S[to].dist < origin + (i + 1) * size) to++;
     const a = S.slice(from, to + 1), open = to >= S.length;
-    out.push({ i, a, all: a, open, main: mean(a, L.key), hr: mean(a, "hr"), endHr: a[a.length - 1].hr, part: true });
+    out.push({ i, a, all: a, open, main: mean(a, L.key), hr: mean(a, "hr"), endHr: a[a.length - 1].hr, len: 0, dist: null, easy: 0 });
     from = to + 1;
   }
   return out;
@@ -257,6 +312,9 @@ const goalAt = (s, L, frac = 0) => {
   const a = s.target?.[L.key], b = s.target?.[L.key + "End"];
   return isNum(a) ? a + (isNum(b) ? (b - a) * Math.min(1, Math.max(0, frac)) : 0) : null;
 };
+/** "at 4:27", "at 225 W" */
+const goalText = (L, g) => isNum(g) ? `${T.at} ${L.f(g)}${L.unit.startsWith("/") ? "" : ` ${L.unit}`}` : "";
+const lengthText = (r) => r.dist != null ? meters(r.dist) : clock(r.len);
 /** What is left of the running step: seconds (estimated for distance steps) and metres. */
 function left(M) {
   const s = M.cur.step, into = M.n - M.cur.start;
@@ -271,7 +329,7 @@ function left(M) {
 // ---------------------------------------------------------------- one sentence, by rules only
 function say(M) {
   const { x, L, reps, cur, n } = M, tx = T.say, hrNow = isNum(x.hr) ? x.hr : null;
-  const started = reps.filter((r) => r.a.length), done = started.filter((r) => !r.open && !r.run?.cut);
+  const started = reps.filter((r) => r.a.length), done = started.filter((r) => !r.open && !r.cut);
   const finished = () => {
     if (!M.work) return tx.doneFree(fmt(x.dist, 2), M.has("hr") ? fmt(mean(M.S, "hr")) : "");
     if (done.length < M.total) return tx.doneSome(done.length, M.total);
@@ -284,11 +342,11 @@ function say(M) {
   const compare = (r, p, into) => {
     const before = p && p.a[Math.min(into, p.a.length - 1)]?.hr;
     if (hrNow == null) return "";
-    return p && isNum(before) ? tx.cmp(hrNow - before, tx.lastRep) : tx.hr(hrNow);
+    return p && isNum(before) ? tx.cmp(hrNow - before, p.i === r.i - 1 ? tx.lastRep : tx.inRep(p.i + 1)) : tx.hr(hrNow);
   };
   if (!cur) {
     if (M.runs.length && M.work) return finished();
-    const a = M.work ? null : done[done.length - 1], b = done[done.length - 3];
+    const a = M.work || M.block ? null : done[done.length - 1], b = done[done.length - 3];
     if (!a) return tx.going;
     const part = T.part[M.m.sport] || T.part.ride;
     const time = a.a[a.a.length - 1].active - a.a[0].active + 1;
@@ -300,7 +358,7 @@ function say(M) {
   if (!r && after && kindOf(s) !== "cooldown" && M.ahead.some((y) => kindOf(y) === M.work)) {     // recovery
     const fell = isNum(after.endHr) && hrNow != null ? after.endHr - hrNow : null;
     if (fell != null && into < 60) return tx.recovering(after.i + 1, Math.max(0, fell));
-    if (after.rec != null) return tx.recovered(after.i + 1, Math.round(after.rec), reps[after.i - 1]?.rec);
+    if (after.rec != null) return tx.recovered(after.i + 1, Math.round(after.rec), previous(M, after)?.rec);
   }
   if (!r && M.work && !after) {                                                                    // before the first one
     let t = left(M).seconds;
@@ -311,7 +369,7 @@ function say(M) {
   const goal = goalAt(s, L, left(M).frac || 0);
   if (into < Math.min(30, (s.duration || 60) / 3)) return tx.starting(name, goal == null ? "" : `${L.f(goal)} ${L.unit}`);
   const v = r ? r.main : mean(M.S.slice(-30), L.key), ref = r && isNum(r.goal) && !isNum(s.target?.[L.key + "End"]) ? r.goal : goal;
-  const hr = compare(r, r && reps[r.i - 1], into);
+  const hr = compare(r, r && previous(M, r), into);
   if (ref == null || !isNum(v) || v <= 0) return isNum(v) && v > 0 ? `${name}: ${L.f(v)} ${L.unit}${hr}.` : `${name}${hr}.`;
   const o = L.off(v, ref);
   return `${name} ${Math.abs(o) <= Math.max(L.tol, L.key === "power" ? ref * .02 : 0) ? tx.onTarget : tx.off(fmt(Math.abs(o), L.du === "km/h" ? 1 : 0), L.du, L.verdict(o))}${hr}.`;
@@ -333,11 +391,12 @@ function fit(text) {
  *  rowing. Heart rate only without those. The power zones of a run are the bike's: never used there. */
 const zoneOrder = (sport, lead) => sport === "run" ? ["speed", "hr"] : sport === "ride" ? ["power", "hr"]
   : lead === "power" ? ["power", "speed", "hr"] : ["speed", "power", "hr"];
-/** "Zone 4" for the value on screen; "" where heart rate has its own card. */
+/** The zone of the value on screen; null where heart rate has its own card. */
 const zoneNow = (M) => {
   const k = M.zoneKey, v = k === "power" ? mean(M.S.slice(-3), "power") : M.x[k];
-  if (!k || (k === "hr" && M.L.key !== "hr") || M.state === "paused" || !isNum(v) || v <= .5) return "";
-  return T.zone(M.zones[k][zoneIndex(M.zones[k], v)].label);
+  if (!k || (k === "hr" && M.L.key !== "hr") || M.state === "paused" || !isNum(v) || v <= .5) return null;
+  const i = zoneIndex(M.zones[k], v);
+  return { name: T.zone(M.zones[k][i].label), color: zoneColor(M.zones[k], i) };
 };
 /** Seven segments with a marker at the value. */
 const zoneMeter = (Z, v, top) => {
@@ -354,8 +413,8 @@ const zoneColor = (zones, i) => {
 const darkInk = (color) => /z[347]\)/.test(color);
 
 // ---------------------------------------------------------------- the big numbers
-function card(id, title, value, unit, meter, note) {
-  put(q(`#${id} h2`), esc(title));
+function card(id, title, value, unit, meter, note, zone) {
+  put(q(`#${id} h2`), esc(title) + (zone ? `<span class="chip" style="background:${zone.color};color:${darkInk(zone.color) ? "var(--bg)" : "#fff"}">${esc(zone.name)}</span>` : ""));
   put(q(`#${id} .big`), `${value}${unit ? `<small>${esc(unit)}</small>` : ""}`);
   const big = q(`#${id} .big`), key = `${big.textContent.length}|${big.clientWidth}|${id}`;
   if (big.dataset.key !== key) {
@@ -376,15 +435,15 @@ function leadCard(M) {
   if (M.ended) return card("v1", T.avg(L.name), L.f(all), L.unit, "", M.work ? `<b>${esc(T.intervals(M.reps.filter((r) => r.a.length).length))}</b>` : "");
   const v = M.state === "paused" ? null : L.key === "power" ? mean(S.slice(-3), "power") : x[L.key];
   const goal = cur ? goalAt(cur.step, L, left(M).frac || 0) : null, ref = goal ?? (cur ? null : all), moving = isNum(v) && v > .5;
-  const name = [L.name, zoneNow(M)].filter(Boolean).join(" · "), Z = goal == null && M.zoneKey === L.key ? M.zones[L.key] : null;
-  if (!ref) return card("v1", name, moving ? L.f(v) : "–", L.unit, "", isNum(all) ? pair(`${T.average} ${L.f(all)}`) : "");
+  const name = L.name, zone = zoneNow(M), Z = goal == null && M.zoneKey === L.key ? M.zones[L.key] : null;
+  if (!ref) return card("v1", name, moving ? L.f(v) : "–", L.unit, "", isNum(all) ? pair(`${T.average} ${L.f(all)}`) : "", zone);
   const tol = .02, span = .12, side = 50 - tol / span * 50, pos = Math.max(0, Math.min(100, 50 + ((v || 0) / ref - 1) / span * 50));
   const o = moving ? L.off(v, ref) : 0;
   const how = !moving ? T.stopped : !o || Math.abs(v / ref - 1) <= .004 ? (goal == null ? "" : T.exact) : `${fmt(Math.abs(o), L.du === "km/h" ? 1 : 0)} ${L.du} ${L.word(o)}`;
   card("v1", name, moving ? L.f(v) : "–", L.unit,
     Z && moving ? zoneMeter(Z, v, L.key === "hr" ? Math.max(M.m.profile?.maxHr || 0, Z[5].to) + 4 : Z[5].to * 1.1) :
     `<span style="flex:${side}"></span><span style="flex:${100 - 2 * side};background:var(--faint)"></span><span style="flex:${side}"></span>${moving ? `<b style="left:${pos.toFixed(1)}%"></b>` : ""}`,
-    pair(`${goal == null ? T.average : T.target} ${L.f(ref)}`, how));
+    pair(`${goal == null ? T.average : T.target} ${L.f(ref)}`, how), zone);
 }
 
 function heartCard(M) {
@@ -408,7 +467,7 @@ function stepCard(M) {
       : card("v3", T.kind.active, clock(M.n), "", "", "");
   }
   if (!cur) {
-    const r = M.work ? null : reps[reps.length - 1], size = PART[M.m.sport] || 1, name = T.part[M.m.sport] || T.part.ride;
+    const r = M.work || M.block ? null : reps[reps.length - 1], size = PART[M.m.sport] || 1, name = T.part[M.m.sport] || T.part.ride;
     if (!r) return card("v3", T.session, clock(M.n), "", "", "");
     const i = r.open ? r.i : r.i + 1, start = r.open ? r.a[0].active - 1 : M.n, frac = ((x.dist || 0) - i * size) / size;
     return card("v3", `${name} ${i + 1}`, clock(M.n - start), "", bar(frac), pair(T.toGo(meters(Math.round((1 - frac) * size * 100) * 10))));
@@ -416,8 +475,8 @@ function stepCard(M) {
   const s = cur.step, r = cur.rep, rest = left(M), next = M.ahead[0];
   let note = `<b>${esc(T.last)}</b>`;
   if (next) {
-    const len = isNum(next.distance) ? meters(next.distance) : next.duration ? clock(next.duration) : "", goal = goalAt(next, L);
-    note = pair(`${T.next} ${nameOf(next, M)}`, `${len}${goal == null ? "" : ` ${T.at} ${L.f(goal)}${L.unit.startsWith("/") ? "" : ` ${L.unit}`}`}`);
+    const len = isNum(next.distance) ? meters(next.distance) : next.duration ? clock(next.duration) : "";
+    note = pair(`${T.next} ${nameOf(next, M)}`, `${len} ${goalText(L, goalAt(next, L))}`);
   }
   const open = rest.frac == null;
   card("v3", r ? T.rep(r.i + 1, M.total) : nameOf(s, M), open ? clock(rest.into) : rest.meters != null ? fmt(rest.meters) : clock(rest.seconds),
@@ -433,6 +492,8 @@ function numbers(M) {
   q("#dash").className = M.state;
   q("#state span").textContent = T.state[M.state];
   document.title = `${q("#who").textContent} · ${T.state[M.state]}`;
+  const zone = M.state === "live" ? zoneNow(M) : null;       // the zone of the moment lights the panel, softly
+  q("#dash").style.setProperty("--glow", zone ? zone.color : "transparent");
   fit(say(M));
   leadCard(M);
   heartCard(M);
@@ -442,7 +503,7 @@ function numbers(M) {
   q("#zname").textContent = Z ? T.zones[M.zoneKey] : "";
   put(host, sum ? Z.map((z, i) => {
     const w = z.seconds / sum * host.clientWidth, c = zoneColor(Z, i);
-    return z.seconds ? `<span title="${esc(T.zone(z.label))}: ${clock(z.seconds)}" style="flex:${z.seconds} 1 0;background:${c};color:${darkInk(c) ? "#101112" : "#fff"}">${w > 76 ? `${esc(z.label)}&ensp;${clock(z.seconds)}` : w > 30 ? esc(z.label) : ""}</span>` : "";
+    return z.seconds ? `<span title="${esc(T.zone(z.label))}: ${clock(z.seconds)}" style="flex:${z.seconds} 1 0;background:${c};color:${darkInk(c) ? "var(--bg)" : "#fff"}">${w > 76 ? `${esc(z.label)}&ensp;${clock(z.seconds)}` : w > 30 ? esc(z.label) : ""}</span>` : "";
   }).join("") : "");
   const tot = [];
   if (isNum(x.kcal)) tot.push([fmt(x.kcal), "kcal"]);
@@ -453,55 +514,112 @@ function numbers(M) {
 }
 
 // ---------------------------------------------------------------- intervals side by side
-const fade = (k, n) => .25 + .3 * (k + 1) / n;
+const fade = (k, n) => k === n - 1 ? 1 : .32 + .3 * (k + 1) / n;
+
+/** What the intervals have in common: "5 × 4:00 at 4:27", "2-4-6-4-2 min at 225 W". */
+function setName(M, set) {
+  const { L } = M, first = set[0], lengths = set.map(lengthText), minutes = set.map((r) => r.len / 60);
+  let what = set.length === 1 ? `${T.interval} ${first.i + 1}, ${lengths[0]}` : `${set.length} × ${lengths[0]}`;
+  if (new Set(lengths).size > 1) {
+    what = set.length <= 7 && first.dist == null && minutes.every((x) => x >= 1 && Number.isInteger(x)) ? `${minutes.join("-")} min` : T.intervals(set.length);
+  }
+  return new Set(set.map((r) => L.f(r.goal))).size === 1 ? `${what} ${goalText(L, first.goal)}`.trim() : what;
+}
+
+/** Before the first interval: the workout in its sets, with the recovery between them. */
+function planTable(M) {
+  const rows = [];
+  let i = 0;
+  for (const s of [...M.runs.map((r) => r.step), ...M.ahead]) {
+    if (kindOf(s) === M.work) {
+      const set = M.sets[i], easy = set.length > 1 ? M.reps[i].easyLen : 0;
+      if (set[0] === i) rows.push(`<tr><td>${esc(setName(M, set.map((k) => M.reps[k])))}</td><td><small>${easy ? `${T.recovery} ${clock(easy)}` : ""}</small></td></tr>`);
+      i++;
+    } else if (["warmup", "cooldown"].includes(kindOf(s))) {
+      rows.push(`<tr><td><small>${esc(nameOf(s, M))}</small></td><td><small>${isNum(s.distance) ? meters(s.distance) : clock(s.duration || 0)}</small></td></tr>`);
+    }
+  }
+  return rows.slice(0, 8).join("");
+}
 
 function side(M) {
-  const { L, reps, work, ended } = M, hr = M.has("hr"), key = hr ? "hr" : L.key, val = hr ? (v) => fmt(v) : L.f;
-  const box = q("#side"), rows = box.clientHeight < 240 ? 4 : box.clientHeight < 300 ? 5 : 6;
-  const started = reps.filter((r) => r.a.length > 1), vis = started.slice(-rows);
+  const { L, reps, work, block, ended } = M, hr = M.has("hr"), box = q("#side"), rows = box.clientHeight < 240 ? 4 : box.clientHeight < 300 ? 5 : 6;
+  const started = reps.filter((r) => r.a.length > 1), set = comparable(M), vis = set.filter((r) => r.a.length > 1).slice(-rows);
   const from = Math.max(0, Math.min(reps.length - rows, started.length - rows + (ended || started.length === reps.length ? 0 : 1)));
-  const shown = reps.slice(from, from + rows), word = work ? T.interval : T.part[M.m.sport] || T.part.ride;
-  q("#side h2").textContent = T.by(hr ? T.hr : L.name, word) + (work ? T.overlaid : "");
-
-  const svg = q("#over svg"), W = svg.clientWidth, H = svg.clientHeight, vals = vis.flatMap((r) => r.all.map((s) => s[key])).filter((v) => isNum(v) && v > 0);
-  if (W > 40 && H > 40 && vals.length > 1) {
-    const fs = fontSize(), l = fs * 2.6, b = fs * 1.6, step = hr ? 10 : 0;
-    const same = work && vis.every((r) => r.len && r.len === vis[0].len) ? vis[0].len : 0;
-    const dur = Math.max(30, same ? same + 120 : Math.max(...vis.map((r) => r.all[r.all.length - 1].active - r.all[0].active)) * 1.05);
-    let lo = Math.min(...vals), hi = Math.max(...vals);
-    if (hr) { lo = Math.floor((lo - 2) / step) * step; hi = Math.ceil((hi + 2) / step) * step; } else { lo *= .95; hi *= 1.05; }
-    const X = (t) => l + Math.min(1, t / dur) * (W - l - 6), Y = (v) => 4 + (hi - v) / (hi - lo) * (H - b - 8);
-    const grid = hr ? steps10(lo, hi, (H - b) / (fs * 2)) : L.ticks.filter((v) => v > lo && v < hi);
-    let g = grid.map((v) => `<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="0" y="${Y(v) + fs * .35}" font-size="${fs}">${val(v)}</text>`).join("");
-    if (same) {
-      g += `<line x1="${X(same)}" x2="${X(same)}" y1="0" y2="${H - b}" stroke="var(--faint)"/><text x="${X(same) - 6}" y="${H - 2}" text-anchor="end" font-size="${fs}">${T.work} ${clock(same)}</text>`;
-      if (W - X(same) > fs * 5.5) g += `<text x="${W}" y="${H - 2}" text-anchor="end" font-size="${fs}">${T.recovery}</text>`;
-    } else g += `<text x="${l}" y="${H - 2}" font-size="${fs}">${T.sincePart}</text>`;
-    vis.forEach((r, k) => {
-      const last = k === vis.length - 1, t0 = r.all[0].active, thin = Math.max(3, Math.floor(r.all.length / 120)), pts = [];
-      for (let i = 0; i < r.all.length; i += thin) {        // means over a few seconds: whole beats would draw stairs
-        const v = mean(r.all.slice(Math.max(0, i - 4), i + 5).filter((s) => s[key] > 0), key), t = r.all[i].active - t0;
-        if (v != null && t <= dur) pts.push([X(t), Y(v)]);
-      }
-      if (!pts.length) return;
-      g += `<path d="${path(pts)}" fill="none" stroke="var(--ink)" stroke-linejoin="round" stroke-linecap="round" stroke-width="${last ? 3 : 2}" opacity="${last ? 1 : fade(k, vis.length)}"/>`;
-      if (last && !ended) g += `<circle cx="${pts[pts.length - 1][0]}" cy="${pts[pts.length - 1][1]}" r="5.5" fill="var(--ink)" stroke="var(--bg)" stroke-width="2"/>`;
-    });
-    put(svg, g);
-  } else put(svg, "");
-  svg.setAttribute("aria-label", q("#side h2").textContent);
+  const shown = reps.slice(from, from + rows), word = work ? T.interval : T.part[M.m.sport] || T.part.ride, by = T.by(hr ? T.hr : L.name, word);
+  const isPlan = !!work && !vis.length;
+  q("#side h2").textContent = isPlan ? T.planned : work ? setName(M, set)
+    : block ? `${isNum(block.distance) ? meters(block.distance) : clock(block.duration || 0)} ${goalText(L, goalAt(block, L, .5))}`.trim() : by;
+  q("#side p").textContent = isPlan ? "" : work ? (hr ? T.hr : L.name) + (vis.length > 1 ? T.overlaid : "") : block ? by : "";
+  box.classList.toggle("plan", isPlan);
+  overlay(M, vis, by);
+  if (isPlan) return put(q("#reps"), planTable(M));
 
   const goals = work && reps.some((r) => isNum(r.goal)), recs = work && reps.some((r) => r.rec != null), two = hr && L.key !== "hr";
-  const cell = (v) => `<td>${v}</td>`;
-  put(q("#reps"), reps.length ? `<tr><th>${word}</th><th>${L.name}</th>${goals ? `<th>${T.toTarget}</th>` : ""}${two ? `<th>${T.hrShort} Ø</th><th>${T.end}</th>` : ""}${recs ? `<th>${T.after}</th>` : ""}</tr>` + shown.map((r) => {
+  const lengths = work && new Set(shown.map(lengthText)).size > 1;      // takes the place of the heart rate at the end
+  const cell = (v) => `<td>${v}</td>`, running = `<small>${T.running}</small>`;
+  put(q("#reps"), reps.length ? `<tr><th>${work ? T.no : word}</th>${lengths ? `<th>${T.length}</th>` : ""}<th>${L.name}</th>${goals ? `<th>${T.toTarget}</th>` : ""}`
+    + `${two ? `<th>${T.hrShort} Ø</th>${lengths ? "" : `<th>${T.end}</th>`}` : ""}${recs ? `<th>${T.after}</th>` : ""}</tr>` + shown.map((r) => {
     const on = r.a.length > 1, k = vis.indexOf(r), o = on && isNum(r.goal) && isNum(r.main) && r.a.length > 20 ? L.off(r.main, r.goal) : null;
-    const sign = o > 0 ? "+" : o < 0 ? "−" : "±";
-    return `<tr class="${on ? "" : "todo"}"><td><span class="key" style="opacity:${!on ? .15 : k === vis.length - 1 ? 1 : fade(k, vis.length)}"></span>${r.i + 1}</td>`
+    const sign = o > 0 ? "+" : o < 0 ? "−" : "±", now = on && r.open && !ended;
+    return `<tr class="${!on ? "todo" : k < 0 ? "other" : ""}"><td><span class="key" style="opacity:${k < 0 ? 0 : fade(k, vis.length)}"></span>${r.i + 1}</td>`
+      + (lengths ? cell(lengthText(r)) : "")
       + cell(on ? L.f(r.main) : isNum(r.goal) ? L.f(r.goal) : "")
       + (goals ? cell(o == null ? "" : `${sign}${fmt(Math.abs(o), L.du === "km/h" ? 1 : 0)} <small>${L.du.replace("/km", "")}</small>`) : "")
-      + (two ? cell(on ? fmt(r.hr) : "") + cell(!on ? "" : r.open && !ended ? `<small>${T.running}</small>` : fmt(r.endHr)) : "")
-      + (recs ? cell(r.rec == null ? "" : `${r.rec >= 0 ? "−" : "+"}${fmt(Math.abs(r.rec))}`) : "") + "</tr>";
+      + (two ? cell(on ? fmt(r.hr) : "") + (lengths ? "" : cell(!on ? "" : now ? running : fmt(r.endHr))) : "")
+      + (recs ? cell(lengths && now ? running : r.rec == null ? "" : `${r.rec > 0 ? "−" : r.rec < 0 ? "+" : "±"}${fmt(Math.abs(r.rec))}`) : "") + "</tr>";
   }).join("") : "");
+}
+
+/** Every curve starts with its interval. The effort is a solid line; the recovery behind it, if the plan
+ *  has one, goes on thin from the dot. */
+function overlay(M, vis, name) {
+  const { L, ended } = M, hr = M.has("hr"), key = hr ? "hr" : L.key, val = hr ? (v) => fmt(v) : L.f, svg = q("#over svg"), W = svg.clientWidth, H = svg.clientHeight;
+  const tails = vis.filter((r) => r.easy > 0).length * 2 > vis.length;       // a few tails would only take the room
+  const vals = vis.flatMap((r) => (tails ? r.all : r.a).map((s) => s[key])).filter((v) => isNum(v) && v > 0);
+  svg.setAttribute("aria-label", name);
+  if (W < 40 || H < 40 || vals.length < 2) return put(svg, "");
+  const fs = fontSize(), l = fs * 2.6, b = fs * 1.6;
+  const same = M.work && vis.every((r) => r.dist == null && r.len && Math.abs(r.len - vis[0].len) <= 1) ? vis[0].len : 0;
+  const dur = Math.max(30, ...vis.map((r) => { const a = tails ? r.all : r.a; return Math.max(a[a.length - 1].active - a[0].active, r.len + (tails ? r.easy : 0)); }));
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hr) { lo = Math.floor((lo - 2) / 10) * 10; hi = Math.ceil((hi + 2) / 10) * 10; } else { lo *= .95; hi *= 1.05; }
+  const X = (t) => l + Math.min(1, t / dur) * (W - l - 6), Y = (v) => fs * .5 + (hi - v) / (hi - lo) * (H - b - fs * .7), floor = H - b;
+  const grid = hr ? steps10(lo, hi, (H - b) / (fs * 2)) : L.ticks.filter((v) => v > lo && v < hi);
+  let g = `<defs><linearGradient id="under" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#f4f2ed" stop-opacity=".16"/><stop offset="1" stop-color="#f4f2ed" stop-opacity=".01"/></linearGradient></defs>`;
+  g += grid.map((v) => `<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="0" y="${Y(v) + fs * .35}" font-size="${fs}">${val(v)}</text>`).join("");
+  const every = [10, 15, 30, 60, 120, 300, 600, 1200].find((s) => dur / s <= (W - l) / (fs * 3.8)) || 3600;
+  for (let t = 0; t <= dur; t += every) {
+    const last = X(t) > W - fs * 1.5;
+    g += `<text x="${last ? W : X(t)}" y="${H - 2}" text-anchor="${!t ? "start" : last ? "end" : "middle"}" font-size="${fs}">${clock(t)}</text>`;
+  }
+  if (same && dur - same >= 5) {
+    g += `<rect x="${X(same)}" y="0" width="${W - X(same)}" height="${floor}" fill="var(--ink)" opacity=".05"/><line x1="${X(same)}" x2="${X(same)}" y1="0" y2="${floor}" stroke="var(--faint)" stroke-width="1.5"/>`;
+    if (W - X(same) > T.recovery.length * fs * .6) g += `<text x="${W - 6}" y="${fs * 1.1}" text-anchor="end" font-size="${fs}">${T.recovery}</text>`;
+  }
+  const points = (a, t0) => {        // means over a few seconds: whole beats would draw stairs
+    const thin = Math.max(3, Math.floor(a.length / 120)), picks = [];
+    for (let i = 0; i < a.length; i += thin) picks.push(i);
+    if (picks[picks.length - 1] < a.length - 1) picks.push(a.length - 1);
+    return picks.flatMap((i) => {
+      const v = mean(a.slice(Math.max(0, i - 4), i + 5).filter((s) => s[key] > 0), key), t = a[i].active - t0;
+      return v != null && t <= dur ? [[X(t), Y(v)]] : [];
+    });
+  };
+  const dot = (p) => `<circle cx="${p[0]}" cy="${p[1]}" r="5.5" fill="var(--ink)" stroke="var(--panel)" stroke-width="2"/>`;
+  vis.forEach((r, k) => {
+    const last = k === vis.length - 1, t0 = r.all[0].active, o = fade(k, vis.length), pts = points(r.a, t0), end = pts[pts.length - 1];
+    if (!end) return;
+    const line = (p, w, op) => `<path d="${path(p)}" fill="none" stroke="var(--ink)" stroke-linejoin="round" stroke-linecap="round" stroke-width="${w}" opacity="${op}"/>`;
+    if (last) g += `<path d="M${pts[0][0]} ${floor}${path(pts).replace("M", "L")}L${end[0]} ${floor}Z" fill="url(#under)"/>`;
+    g += line(pts, last ? 3.5 : 2, o);
+    if (r.open && !ended) { if (last) g += dot(end); return; }
+    if (!tails || r.all.length <= r.a.length + 3) return;
+    const easy = points(r.all.slice(Math.max(0, r.a.length - 1)), t0);
+    g += line([end, ...easy.slice(1)], last ? 2 : 1.5, o * .6) + `<circle cx="${end[0]}" cy="${end[1]}" r="3.5" fill="var(--panel)" stroke="var(--ink)" stroke-opacity="${o}" stroke-width="2"/>`;
+    if (last && M.cur && r.all[r.all.length - 1] === M.x) g += dot(easy[easy.length - 1]);
+  });
+  put(svg, g);
 }
 /** Multiples of 10 (or 20) between lo and hi, few enough to read. */
 function steps10(lo, hi, max) {
@@ -531,6 +649,7 @@ function vitals(M) {
     }
     return `<div><span>${esc(name)}${!ended ? "" : peak ? " max" : " Ø"}</span><div class="n">${isNum(v) ? fmt(v * f, d) : "–"}<small>${u}</small></div><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${line}</svg></div>`;
   }).join(""));
+  return list.length > 0;
 }
 
 // ---------------------------------------------------------------- the session as a landscape
@@ -538,11 +657,30 @@ const fontSize = () => Math.max(12.5, parseFloat(getComputedStyle(q("#dash")).fo
 const GHOST = { interval: 1, active: .8, warmup: .5, cooldown: .45, recovery: .4, rest: .2 };   // height of a step without a target
 let geo = null, hover = null;
 
+/** Zones without splinters: a change too short to see takes the colour beside it. Step by step, so that a
+ *  short interval keeps its own. */
+function calm(cols, runs) {
+  let from = 0;
+  for (const border of [...runs.slice(1).map((r) => r.start), Infinity]) {
+    let to = from;
+    while (to < cols.length && cols[to].t < border) to++;
+    const shortest = Math.min(6, Math.floor((to - from) / 3));
+    for (let i = from; i < to;) {
+      let j = i;
+      while (j < to && cols[j].z === cols[i].z) j++;
+      const beside = i > from ? cols[i - 1].z : j < to ? cols[j].z : null;
+      if (j - i < shortest && beside != null) for (let k = i; k < j; k++) cols[k].z = beside;
+      i = j;
+    }
+    from = to;
+  }
+}
+
 function landscape(M) {
-  const host = q("#land"), svg = q("#land svg"), W = svg.clientWidth, H = host.clientHeight - parseFloat(getComputedStyle(host).paddingTop);
+  const host = q("#land"), svg = q("#land svg"), pad = getComputedStyle(host), W = svg.clientWidth, H = host.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom);
   if (W < 60 || H < 60) return;
   svg.style.height = `${H}px`;
-  const { S, L, n, cur, ahead, ended, runs } = M, fs = fontSize(), l = fs * 3.4, b = fs * 1.7, gap = fs * 1.1;
+  const { S, L, n, cur, ahead, ended, runs } = M, fs = fontSize(), l = fs * 3.8, b = fs * 1.6, gap = fs * 1.1;
 
   // The time axis reaches to the end of the plan; a free session grows.
   const rest = cur ? left(M).seconds : 0, future = [];
@@ -552,14 +690,14 @@ function landscape(M) {
   const total = ended ? Math.max(n, 60) : cur || ahead.length ? Math.max(t, n, 60) : Math.max(1200, Math.ceil(n * 1.12 / 300) * 300);
 
   const lanes = [1], kinds = ["main"], low = H < fs * 13;
-  if (M.has("hr") && L.key !== "hr") { lanes.push(low ? .5 : .42); kinds.push("hr"); }
-  if (M.has("dfa") && !low) { lanes.push(.26); kinds.push("dfa"); }
+  if (M.has("hr") && L.key !== "hr") { lanes.push(low ? .5 : .44); kinds.push("hr"); }
+  if (M.has("dfa") && !low) { lanes.push(.2); kinds.push("dfa"); }
   const sum = lanes.reduce((a, c) => a + c), room = H - b - gap * (lanes.length - 1), tops = [];
   let y = 0;
   for (const k of lanes) { const h = room * k / sum; tops.push([y, h]); y += h + gap; }
 
   // Columns of two pixels: averages, coloured by the zone they fall into.
-  const X = (s) => l + s / total * (W - l - 2), cols = [], per = total / ((W - l) / 2), Z = M.zones[M.zoneKey];
+  const X = (s) => l + s / total * (W - l - 2), cols = [], per = total / ((W - l) / 2), Z = M.zones[M.zoneKey], hole = Math.max(GAP_SECONDS, per * 2.5);
   for (let i = 0; i < S.length;) {
     const c = Math.floor((S[i].active - 1) / per); let j = i;
     while (j < S.length && Math.floor((S[j].active - 1) / per) === c) j++;
@@ -567,32 +705,49 @@ function landscape(M) {
     cols.push({ t: c * per, v: mean(a, L.key) || 0, z: v ? zoneIndex(Z, v) : -1, hr: mean(a, "hr"), dfa: mean(a, "dfa") });
     i = j;
   }
+  calm(cols, runs);
+  // With a plan the height starts below the easiest target (a third of the hardest one's height, a fifth of
+  // its own value at least), so that efforts stand out from what lies between them. A single second far
+  // above the plan must not flatten the rest.
   const goals = [...runs.map((r) => r.step), ...ahead].flatMap((s) => [goalAt(s, L, 0), goalAt(s, L, 1)]).filter(isNum);
-  const peak = Math.max(1, ...goals, ...cols.map((c) => c.v)), [y0, h0] = tops[0], base = y0 + h0, top = peak * h0 / Math.max(h0 * .5, h0 - fs * 2);
-  const Y = (v) => base - Math.min(1, v / top) * h0;
+  const least = Math.min(...goals), most = Math.max(...goals), floor = goals.length ? Math.max(0, Math.min((least - .35 * most) / .65, least * .8)) : 0;
+  const peak = Math.max(1, ...goals, Math.min(Math.max(0, ...cols.map((c) => c.v)), goals.length ? most * 1.25 : Infinity));
+  const [y0, h0] = tops[0], base = y0 + h0, scale = Math.max(h0 * .5, h0 - fs * 1.7) / (peak - floor);      // room for the names
+  const Y = (v) => base - Math.max(0, Math.min(h0, (v - floor) * scale));
   const color = (z) => z < 0 ? "var(--dim)" : zoneColor(Z, z);
-  let g = `<defs>${[-1, 0, 1, 2, 3, 4, 5, 6].filter((z) => z < 0 || Z).map((z) => `<linearGradient id="g${z}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y0}" y2="${base}"><stop style="stop-color:${color(z)}"/><stop offset="1" style="stop-color:${color(z)}" stop-opacity=".38"/></linearGradient>`).join("")}</defs>`;
+  let g = `<defs>${[-1, 0, 1, 2, 3, 4, 5, 6].filter((z) => z < 0 || Z).map((z) => `<linearGradient id="g${z}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y0}" y2="${base}"><stop style="stop-color:${color(z)}"/><stop offset="1" style="stop-color:${color(z)}" stop-opacity=".38"/></linearGradient>`).join("")}`
+    + `<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2.5" height="9" fill="var(--line)"/></pattern></defs>`;
 
+  // the running step stands out over all lanes
+  if (cur && left(M).frac != null) g += `<rect x="${X(cur.start)}" y="0" width="${Math.max(0, X(n + rest) - X(cur.start))}" height="${H - b}" rx="4" fill="var(--ink)" opacity=".06"/>`;
   let lastY = -99;
   for (const v of L.ticks) {
-    if (v > peak * 1.04 || v < peak * .2 || Y(v) - lastY < fs * 1.5) continue;
+    if (v > peak + (peak - floor) * .04 || v < floor + (peak - floor) * .15 || Y(v) - lastY < fs * 1.5) continue;
     lastY = Y(v);
     g += `<line x1="${l}" x2="${W}" y1="${lastY}" y2="${lastY}" stroke="var(--line)"/><text x="0" y="${lastY + fs * .35}" font-size="${fs}">${L.f(v)}</text>`;
   }
   // still to come
-  const isWork = (s) => kindOf(s) === M.work, h = (s, frac) => goalAt(s, L, frac) ?? (GHOST[kindOf(s)] || .5) * peak;
+  const isWork = (s) => kindOf(s) === M.work, h = (s, frac) => goalAt(s, L, frac) ?? floor + (GHOST[kindOf(s)] || .5) * (peak - floor);
   for (const f of future) {
     const a = X(f.a), e = Math.max(a, X(f.e) - 2);
     g += `<path d="M${a} ${base}L${a} ${Y(h(f.s, f.from))}L${e} ${Y(h(f.s, 1))}L${e} ${base}Z" fill="var(--ink)" opacity="${isWork(f.s) ? .2 : .1}"/>`;
   }
-  // done
+  // done: up to the first column of the next colour, never across a hole
+  const isHole = (j) => cols[j].t - cols[j - 1].t > hole;
   for (let i = 0; i < cols.length;) {
-    let j = i;
-    while (j < cols.length && cols[j].z === cols[i].z) j++;
-    const run = cols.slice(i, Math.min(j + 1, cols.length)).map((c) => [X(c.t), Y(c.v)]);
+    let j = i + 1;
+    while (j < cols.length && cols[j].z === cols[i].z && !isHole(j)) j++;
+    const run = cols.slice(i, j < cols.length && !isHole(j) ? j + 1 : j).map((c) => [X(c.t), Y(c.v)]);
     if (j >= cols.length) run.push([X(n), run[run.length - 1][1]]);
     g += `<path d="M${run[0][0].toFixed(1)} ${base}${path(run).replace("M", "L")}L${run[run.length - 1][0].toFixed(1)} ${base}Z" fill="url(#g${cols[i].z})"/>`;
     i = j;
+  }
+  // no samples, no landscape: stripes instead of a made-up line
+  for (const [from, to] of M.gaps) {
+    const a = X(from), w = X(to) - a, tw = T.noData.length * fs * .55 + fs;
+    if (w < 3) continue;
+    g += `<rect x="${a}" y="${base - h0 * .45}" width="${w}" height="${h0 * .45}" fill="url(#hatch)"/>`;
+    if (w > tw) g += `<rect x="${a + w / 2 - tw / 2}" y="${base - h0 * .2 - fs * .75}" width="${tw}" height="${fs * 1.5}" rx="4" fill="var(--panel)"/><text x="${a + w / 2}" y="${base - h0 * .2 + fs * .35}" text-anchor="middle" font-size="${fs}">${T.noData}</text>`;
   }
   // targets over what is done, names over everything
   const crest = (a, e) => Math.max(0, ...cols.filter((c) => c.t >= a && c.t < e).map((c) => c.v));
@@ -600,46 +755,57 @@ function landscape(M) {
     const txt = rep ? String(rep.i + 1) : ["recovery", "rest"].includes(kindOf(s)) ? "" : nameOf(s, M);
     if (!txt || X(e) - X(a) < txt.length * fs * .55) return "";
     const free = goalAt(s, L) == null && a < n;          // no target: above what was really done
-    const yy = Y(free ? crest(a, e) : Math.max(h(s, 0), h(s, 1))) - fs * .6;
-    return `<text x="${(X(a) + X(e)) / 2}" y="${yy}" text-anchor="middle" font-size="${fs * (rep ? 1.25 : 1)}" ${rep ? 'style="fill:var(--ink);font-weight:700"' : ""}>${esc(txt)}</text>`;
+    const yy = Y(Math.min(peak, free ? crest(a, e) : Math.max(h(s, 0), h(s, 1)))) - fs * .45;
+    return `<text x="${(X(a) + X(e)) / 2}" y="${yy}" text-anchor="middle" font-size="${fs * (rep ? 1.2 : 1)}" ${rep ? 'style="fill:var(--ink);font-weight:700"' : ""}>${esc(txt)}</text>`;
+  };
+  /** What came out, inside a finished interval that is wide enough. */
+  const result = (r, end) => {
+    const txt = r.rep && r.end != null && r.rep.main > 0 ? L.f(r.rep.main) : "", top = txt ? Y(r.rep.main) : 0;
+    if (!txt || X(end) - X(r.start) < txt.length * fs * .62 + 6 || base - top < fs * 1.8) return "";
+    const mid = cols.filter((c) => c.t < (r.start + end) / 2).pop(), ink = mid && mid.z >= 0 && darkInk(color(mid.z)) ? "var(--bg)" : "#fff";
+    return `<text x="${(X(r.start) + X(end)) / 2}" y="${top + fs * 1.35}" text-anchor="middle" font-size="${fs * 1.15}" style="fill:${ink};font-family:var(--num);font-weight:700">${txt}</text>`;
   };
   for (const r of runs) {
-    const end = r.end ?? n, full = r === cur ? n + rest : end;
-    if (goalAt(r.step, L) != null && r.rep) g += `<line x1="${X(r.start)}" x2="${X(end)}" y1="${Y(goalAt(r.step, L, 0))}" y2="${Y(goalAt(r.step, L, r === cur ? left(M).frac || 0 : 1))}" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="6 4"/>`;
-    g += label(r.step, r.start, full, r.rep);
+    const end = r.end ?? n, full = r === cur ? n + rest : end, strong = r.rep || r.step === M.block;
+    if (goalAt(r.step, L) != null) g += `<line x1="${X(r.start)}" x2="${X(end)}" y1="${Y(goalAt(r.step, L, 0))}" y2="${Y(goalAt(r.step, L, r === cur ? left(M).frac || 0 : 1))}" stroke="var(--ink)" stroke-width="${strong ? 2 : 1.5}" stroke-dasharray="6 4" opacity="${strong ? 1 : .55}"/>`;
+    g += result(r, end) + label(r.step, r.start, full, r.rep);
   }
   let k = runs.filter((r) => r.rep).length;
   for (const f of future) if (f.a !== n || !cur) g += label(f.s, f.a, f.e, isWork(f.s) ? { i: k++ } : null);
   g += `<line x1="${l}" x2="${W}" y1="${base}" y2="${base}" stroke="var(--faint)"/>`;
 
   // heart rate and DFA: the same time axis, a scale of their own
-  const lane = (i, key, lo, hi, ref, text, d) => {
+  const lane = (i, key, lo, hi, ref, short, text, d) => {
     const [yy, hh] = tops[i], V = (v) => yy + (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo) * hh;
     let o = `<line x1="${l}" x2="${W}" y1="${yy + hh}" y2="${yy + hh}" stroke="var(--line)"/>`;
-    if (ref != null) o += `<text x="0" y="${V(ref) + fs * .35}" font-size="${fs}">${fmt(ref, d)}</text><line x1="${l}" x2="${W}" y1="${V(ref)}" y2="${V(ref)}" stroke="var(--dim)" stroke-width="1.5" stroke-dasharray="6 4" opacity=".7"/>`;
-    const atStart = ended || W - X(n) < text.length * fs * .52;       // no room behind the cursor
-    const at = ref == null ? yy + fs : V(ref) + (atStart && key === "dfa" ? fs * 1.15 : -fs * .45);
-    o += `<text x="${atStart ? l + 4 : W}" y="${at}" text-anchor="${atStart ? "start" : "end"}" font-size="${fs}" style="paint-order:stroke;stroke:var(--bg);stroke-width:4px">${esc(text)}</text>`;
+    // The name stands at the reference line behind the cursor; without room there it moves into the left margin, above the number.
+    const hasRoom = !ended && W - X(n) > text.length * fs * .52, at = ref == null ? yy + hh / 2 : V(ref);
+    if (ref == null) o += `<text x="0" y="${at + fs * .35}" font-size="${fs}">${esc(short)}</text>`;
+    else {
+      o += `<line x1="${l}" x2="${W}" y1="${at}" y2="${at}" stroke="var(--dim)" stroke-width="1.5" stroke-dasharray="6 4" opacity=".7"/>`
+        + `<text x="0" y="${at + fs * (hasRoom ? .35 : .9)}" font-size="${fs}">${fmt(ref, d)}</text>`
+        + (hasRoom ? `<text x="${W}" y="${at - fs * .4}" text-anchor="end" font-size="${fs}">${esc(text)}</text>` : `<text x="0" y="${at - fs * .15}" font-size="${fs}">${esc(short)}</text>`);
+    }
     let d0 = "", prev = null, last = null;
     for (const c of cols) {                  // a gap in the data is a gap in the line
       if (!c[key]) continue;
       last = [X(c.t), V(c[key])];
-      d0 += `${prev != null && c.t - prev <= Math.max(10, per * 2.5) ? "L" : "M"}${last[0].toFixed(1)} ${last[1].toFixed(1)}`;
+      d0 += `${prev != null && c.t - prev <= hole ? "L" : "M"}${last[0].toFixed(1)} ${last[1].toFixed(1)}`;
       prev = c.t;
     }
-    if (last) o += `<path d="${d0}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round"/>` + (ended ? "" : `<circle cx="${last[0]}" cy="${last[1]}" r="5" fill="var(--ink)" stroke="var(--bg)" stroke-width="2"/>`);
+    if (last) o += `<path d="${d0}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round"/>` + (ended ? "" : `<circle cx="${last[0]}" cy="${last[1]}" r="5" fill="var(--ink)" stroke="var(--panel)" stroke-width="2"/>`);
     return o;
   };
   kinds.forEach((kind, i) => {
     if (kind === "hr") {
       const v = app.data.stats.metrics.hr, lthr = M.m.profile?.zones?.hr?.[M.m.sport]?.lthr ?? null;
-      g += lane(i, "hr", Math.min(90, v.min), Math.max(v.max, lthr || 0, 120) + 4, lthr, lthr ? `${T.hr}, ${DE ? T.threshold : T.threshold.toLowerCase()} ${fmt(lthr)}` : T.hr, 0);
+      g += lane(i, "hr", Math.min(90, v.min), Math.max(v.max, lthr || 0, 120) + 4, lthr, T.hrShort, lthr ? `${T.hr}, ${DE ? T.threshold : T.threshold.toLowerCase()} ${fmt(lthr)}` : T.hr, 0);
     }
-    if (kind === "dfa") g += lane(i, "dfa", .3, 1.3, .75, `${T.mark} ${fmt(.75, 2)}`, 2);
+    if (kind === "dfa") g += lane(i, "dfa", .3, 1.3, .75, T.m.dfa, `${T.mark} ${fmt(.75, 2)}`, 2);
   });
 
   const every = ([1, 2, 5, 10, 15, 20, 30, 60].find((m) => m * 60 / total * (W - l) > fs * 5) || 120) * 60;
-  for (let s = 0; s <= total - every * .3; s += every) g += `<text x="${X(s)}" y="${H - fs * .25}" font-size="${fs}" ${s ? 'text-anchor="middle"' : ""}>${s ? s / 60 : `0 ${T.minutes}`}</text>`;
+  for (let s = 0; s <= total - every * .3; s += every) g += `<text x="${X(s)}" y="${H - fs * .2}" font-size="${fs}" ${s ? 'text-anchor="middle"' : ""}>${s ? s / 60 : `0 ${T.minutes}`}</text>`;
   if (!ended) g += `<line x1="${X(n)}" x2="${X(n)}" y1="${y0}" y2="${H - b}" stroke="var(--ink)" stroke-width="2"/>`;
   g += `<line id="hair" y1="0" y2="${H - b}" stroke="var(--ink)" opacity=".6" visibility="hidden"/>`;
   svg.innerHTML = g;
@@ -663,7 +829,7 @@ function tip(px) {
   put(el, lines.join("<br>"));
   el.style.display = "block"; el.style.top = "8px"; el.style.left = `${Math.min(px + 12, W - el.offsetWidth - 4)}px`;
 }
-q("#land").addEventListener("pointermove", (e) => { hover = e.clientX - q("#land").getBoundingClientRect().left; tip(hover); });
+q("#land").addEventListener("pointermove", (e) => { hover = e.clientX - q("#land svg").getBoundingClientRect().left; tip(hover); });
 q("#land").addEventListener("pointerleave", () => { hover = null; q("#tip").style.display = "none"; q("#hair")?.setAttribute("visibility", "hidden"); });
 
 // ---------------------------------------------------------------- start page
@@ -705,7 +871,7 @@ function draw() {
   if (stateOf(m) === "ended" || cursor > last) cursor = last;
   const M = model(m);
   numbers(M);
-  vitals(M);      // before the two charts: whether it is there decides how much room they get
+  q("#low").hidden = !vitals(M) && !q("#zones").innerHTML && !q("#tots").innerHTML;      // before the two charts: whether it is there decides how much room they get
   side(M);
   landscape(M);
 }

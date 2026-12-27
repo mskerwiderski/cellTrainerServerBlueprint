@@ -3,7 +3,8 @@
 
 For trying the viewer without a treadmill, and as a client-side example of
 the protocol: one request at a time, `seq` across all requests, the same
-`seq` and body on a retry, re-announce after 404, halve the batch on 413.
+`seq` and body on a retry, halve the batch on 413, and the whole session
+again after a 404 (the receiver forgot it).
 
     python3 tools/simulate.py --url http://127.0.0.1:8000 --code K7QD-9M2X
     python3 tools/simulate.py --url ... --token TOKEN  # already paired (printed by --code)
@@ -101,39 +102,63 @@ def iso(dt: datetime) -> str:
 
 
 class Client:
+    MAX_BATCH = 120
+
     def __init__(self, url: str, token: str) -> None:
         self.base = url.rstrip("/")
         self.token = token
         self.seq = 0
-        self.start_body: dict = {}
+        self.log: list[tuple[str, dict]] = []   # the whole session, in order; samples one by one
+        self.next = 0                           # the first entry the receiver does not have yet
+        self.batch = self.MAX_BATCH
 
     def post(self, path: str, body: dict) -> None:
-        """Send one request; retry until delivered, like the app's queue."""
+        """Queue one message and deliver everything that waits, in order."""
+        if "samples" in body:
+            self.log += [(path, {"samples": [sample]}) for sample in body["samples"]]
+        else:
+            self.log.append((path, body))
+        while self.next < len(self.log):
+            self._deliver()
+
+    def _message(self) -> tuple[str, dict, int]:
+        """The next request, and how many entries of the log it covers."""
+        path, body = self.log[self.next]
+        if "samples" not in body:
+            return path, body, 1
+        samples: list[dict] = []
+        for other, more in self.log[self.next:self.next + self.batch]:
+            if other != path or "samples" not in more:
+                break
+            samples += more["samples"]
+        return path, {"samples": samples}, len(samples)
+
+    def _deliver(self) -> None:
+        """Send one request; retry with the same `seq` and body until there is an answer."""
+        path, body, count = self._message()
         body = {**body, "seq": self.seq}
         self.seq += 1
         delay = 1.0
         while True:
             status = self._send(path, body)
             if 200 <= status < 300:
+                self.next += count
                 return
             if status in (401, 403):
                 sys.exit(f"not paired ({status}): pair again with --code")
-            if status == 404 and path != "/v1/sessions":
-                print("  404: receiver lost the session, re-announcing")
-                self.post("/v1/sessions", self.start_body)
-                body["seq"] = self.seq   # the original request moves behind the re-announce
-                self.seq += 1
-                continue
-            if status == 413 and len(body.get("samples", [])) > 1:
-                half = len(body["samples"]) // 2
-                first, rest = body["samples"][:half], body["samples"][half:]
-                print(f"  413: splitting {len(body['samples'])} samples")
-                self.seq -= 1
-                self.post(path, {"samples": first})
-                self.post(path, {"samples": rest})
+            if status == 404 and self.next > 0:
+                print("  404: receiver lost the session, sending it again from the start")
+                if self.next == 1:              # lost again right after the start: do not hammer
+                    time.sleep(delay)
+                self.next = 0
+                return
+            if status == 413 and count > 1:
+                self.batch = max(1, count // 2)
+                print(f"  413: at most {self.batch} samples per request")
                 return
             if 400 <= status < 500 and status != 429:
                 print(f"  {status}: dropped")
+                self.next += count
                 return
             print(f"  {status or 'network error'}: retry in {delay:.0f} s")
             time.sleep(delay)
@@ -190,22 +215,22 @@ def run(args: argparse.Namespace) -> None:
     client = Client(args.url, args.token or pair(args.url, args.code, args.user))
     session_id = str(uuid.uuid4()).upper()
     start = datetime.now(timezone.utc)
-    client.start_body = {
+    start_body = {
         "sessionId": session_id, "startedAt": iso(start), "timeZone": "Europe/Berlin", "sport": args.sport,
         "groups": ["core"] + [g for g in GROUPS[1:] if (not args.groups or g in args.groups.split(","))
                               and not (g == "workout" and args.no_workout) and not (g == "incline" and ride)
                               and not (g == "profile" and not args.profile)],
         "app": {"version": "simulator", "build": "0"},
     }
-    groups = client.start_body["groups"]
+    groups = start_body["groups"]
     if "profile" in groups:
-        client.start_body["profile"] = PROFILE
+        start_body["profile"] = PROFILE
     if not args.no_workout:
-        client.start_body["workout"] = {"name": WORKOUT[args.sport], "steps": [
+        start_body["workout"] = {"name": WORKOUT[args.sport], "steps": [
             {"label": label, "type": TYPES[label], "duration": seconds,
              "target": {"power": target} if ride else {"speed": target, "incline": 1.0}}
             for label, seconds, target in steps]}
-    client.post("/v1/sessions", client.start_body)
+    client.post("/v1/sessions", start_body)
     print(f"session {session_id} started, {total} s simulated, speedup {args.speedup}")
 
     hr, dist, elev, kcal, fat, carb = 95.0, 0.0, 0.0, 0.0, 0.0, 0.0
