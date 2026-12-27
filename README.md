@@ -8,7 +8,7 @@ It is a **demo and a starting point**, not a product: sessions live in memory an
 no login. Several apps can be paired, for example two people sharing an iPad, and each gets a page
 of its own.
 
-![The dashboard during the fourth of five intervals](docs/screenshot.jpg)
+![The dashboard during the third of five intervals](docs/screenshot.jpg)
 
 ## What the viewer shows
 
@@ -16,6 +16,8 @@ The start page lists the **paired users** with their latest session. A name open
 **dashboard** (`/u/<pairingId>`). It is made to be read from across the room and always fits the
 screen completely, without scrolling: TV, laptop, tablet, phone.
 
+- **At the top**, with a workout: how long it still goes, how much of it is done, how many of the
+  intervals, next to the session's time and distance.
 - **One sentence** says how it is going: on target or not, heart rate against the last interval,
   how far it fell in the recovery. It follows fixed rules in `dash.js`.
 - **Three numbers**: pace, power or split against the target of the current step (without a
@@ -25,7 +27,8 @@ screen completely, without scrolling: TV, laptop, tablet, phone.
   never arrived stay a hatched hole.
 - **The intervals that belong together on top of each other** (a set, a pyramid, all overs of an
   over/under), heart rate from the start of each, and a table with average, distance to the target
-  and one-minute recovery. Before the first interval: the planned workout. One long block or no
+  and one-minute recovery. An interval that was broken off and started again counts once, one that
+  was done and then repeated has its own row ("3 ↻"), a skipped one stays in the table, faint. Before the first interval: the planned workout. One long block or no
   workout: kilometres or splits.
 - **Body and technique**, time in zones and totals, as far as the app streams them.
 

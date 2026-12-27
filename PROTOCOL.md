@@ -244,7 +244,7 @@ One object per recorded second, oldest first. Keys of disabled groups are never 
 |---|---|
 | `pause` | — |
 | `resume` | — |
-| `step` | `step`: `{ "index": 2, "label": "Interval" }` — workout step started, the first one included (group `workout`) |
+| `step` | `step`: `{ "index": 2, "label": "Interval" }` — workout step started, the first one included (group `workout`). Sent again with the same `index` when the user starts the running step over (since build 197), and with an earlier one when they go back: every `step` begins a new attempt |
 | `workout` | `workout`: the whole plan again, as in the session start, because it changed: a step was extended, or a workout was loaded into the running session (group `workout`). `index` in later `step` events refers to this plan |
 | `workoutEnd` | — the last step is over or the workout was cancelled; the session goes on without a plan (group `workout`) |
 | `lap` | `lap`: lap summary, keys below (group `workout`) |

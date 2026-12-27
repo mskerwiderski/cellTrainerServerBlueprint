@@ -25,6 +25,8 @@ svg text{font-family:var(--txt);fill:var(--dim)}
 #plan{flex:1;color:var(--dim);font-size:calc(1.2*var(--s));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #head .n{font-size:calc(2.5*var(--s));line-height:1}
 #head small{font:500 var(--s) var(--txt);color:var(--dim);letter-spacing:0;margin-left:.25em}
+#progress{display:flex;align-items:baseline;gap:calc(1.6*var(--u));padding-right:calc(1.6*var(--u));border-right:1px solid var(--line)}#progress:empty{display:none}
+#head #progress .n{font-size:calc(1.85*var(--s))}
 #state{display:inline-flex;align-items:center;gap:.5em;padding:.3em .8em;border-radius:99px;background:var(--ink);color:var(--bg);font-weight:700;font-size:calc(1.1*var(--s));white-space:nowrap}
 #state i{width:.55em;height:.55em;border-radius:50%;background:currentColor}
 .live #state i{animation:beat 1.2s infinite}
@@ -83,6 +85,7 @@ tr.other td{color:var(--dim)}tr.todo td{color:var(--faint)}
 /* 4:3 and upright: the side column moves below */
 @container (max-aspect-ratio:1.15/1) or (max-width:860px){
  #dash{--u:min(1.5cqw,1.05cqh);--s:max(12.5px,calc(1.25*var(--u)));grid-template:"head" auto "moment" auto "land" minmax(0,1.35fr) "side" minmax(0,1fr) "low" auto / minmax(0,1fr)}
+ #head{flex-wrap:wrap;row-gap:calc(.4*var(--u))}#progress{order:9;flex-basis:100%;border:0;padding:0}
  #side,#side.plan{grid-template:"t r" auto "p r" auto "o r" minmax(0,1fr) / 1fr 1.05fr;column-gap:calc(2.4*var(--u))}
  #side h2{grid-area:t}#side p{grid-area:p}#over{grid-area:o}#reps{grid-area:r;margin:0}td{font-size:calc(1.3*var(--s))}
  #body{grid-auto-flow:row;grid-auto-columns:auto;grid-template-columns:repeat(4,minmax(0,1fr));row-gap:calc(.8*var(--u))}
@@ -91,7 +94,7 @@ tr.other td{color:var(--dim)}tr.todo td{color:var(--faint)}
 /* Phone */
 @container (max-width:600px){
  #dash{--u:min(2.1cqw,1.2cqh);--s:12.5px;padding:10px 16px}
- #head{flex-wrap:wrap;gap:2px 12px}#plan{order:9;flex-basis:100%}#who{flex:1}#head .n{font-size:21px}#state{font-size:12.5px}
+ #head{gap:2px 12px}#who{flex:1}#plan{order:8;flex-basis:100%}#progress{gap:14px}#head .n{font-size:21px}#head #progress .n{font-size:18px}#state{font-size:12.5px}
  .panel{padding:8px 12px;border-radius:12px}#dash{--gap:8px}
  #say{font-size:18px;padding-bottom:6px;white-space:normal;height:52px;text-wrap:balance}
  #now{grid-template-columns:1fr 1fr;gap:8px 20px}
@@ -107,6 +110,7 @@ tr.other td{color:var(--dim)}tr.todo td{color:var(--faint)}
 /* Phone lying down, very flat windows */
 @container (max-height:430px) and (min-aspect-ratio:1.15/1){
  #dash{--u:min(1.25cqw,2.5cqh);--s:12.5px;--gap:6px;grid-template:"head head" auto "moment land" minmax(0,1fr) "low low" auto / 46% minmax(0,1fr)}
+ #head{flex-wrap:nowrap}#progress{order:0;flex-basis:auto}
  .panel{padding:6px 10px;border-radius:10px}#body:not(:empty)+#foot{border:0;margin:0;padding:0}
  #say,#side,#body,.tot{display:none}#now{height:100%;grid-template-columns:1fr 1fr;gap:4px 18px}#v3{grid-column:1/-1}.big,#v1 .big{font-size:min(17cqh,7.6cqw)}#v3 .big{font-size:min(14cqh,6cqw)}.big small{font-size:14px}.meter{margin:5px 0}
 }
