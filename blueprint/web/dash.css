@@ -1,7 +1,7 @@
 /* The dashboard and the start page. One screen, no scrolling, from a TV to a phone.
-   Colour means one thing: the training zone. Everything else is ink. */
+   Colour means the training zone; in the bottom row also the range of a value, and red the live signal. */
 :root{color-scheme:dark;--bg:#0c0d0e;--panel:#18191b;--ink:#f4f2ed;--dim:#afada6;--faint:#74736e;--line:#303133;--soft:#1a1b1c;
- --z1:#4a90e2;--z2:#2b9a50;--z3:#f7d154;--z4:#ea7a1a;--z5:#c21f3a;--z6:#a06bf2;--z7:#ff6db0;
+ --z1:#4a90e2;--z2:#2b9a50;--z3:#f7d154;--z4:#ea7a1a;--z5:#c21f3a;--z6:#a06bf2;--z7:#ff6db0;--live:#e8202a;
  --num:"Sofia Sans Condensed","Avenir Next Condensed","Arial Narrow",sans-serif;--txt:"Sofia Sans","Avenir Next",system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0;min-height:0}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font-family:var(--txt)}
@@ -21,6 +21,7 @@ svg text{font-family:var(--txt);fill:var(--dim)}
 .n{font-family:var(--num);font-weight:700;letter-spacing:-.01em;white-space:nowrap}
 
 #head{grid-area:head;display:flex;align-items:center;gap:calc(1.6*var(--u));}
+#who,#head>.n,#progress,#state{flex:none}
 #who{font-size:calc(1.35*var(--s));font-weight:700;white-space:nowrap}
 #plan{flex:1;color:var(--dim);font-size:calc(1.2*var(--s));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #head .n{font-size:calc(2.5*var(--s));line-height:1}
@@ -29,11 +30,10 @@ svg text{font-family:var(--txt);fill:var(--dim)}
 #head #progress .n{font-size:calc(1.85*var(--s))}
 #state{display:inline-flex;align-items:center;gap:.5em;padding:.3em .8em;border-radius:99px;background:var(--ink);color:var(--bg);font-weight:700;font-size:calc(1.1*var(--s));white-space:nowrap}
 #state i{width:.55em;height:.55em;border-radius:50%;background:currentColor}
-.live #state i{animation:beat 1.2s infinite}
+.live #state i,.paused #state i{background:var(--live)}
 .paused #state,.ended #state{background:none;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--faint)}
 .lost #state{background:none;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}
 .lost #now,.lost #side>*,.lost #land>*,.lost #body{opacity:.42}
-@keyframes beat{50%{opacity:.25}}
 
 /* The zone of the moment lights the panel, softly (--glow comes from dash.js) */
 #moment{grid-area:moment;background:radial-gradient(circle at 12% 62%,color-mix(in srgb,var(--glow,transparent) 30%,transparent),transparent 55%) var(--panel)}
@@ -55,25 +55,30 @@ svg text{font-family:var(--txt);fill:var(--dim)}
 #land{grid-area:land;position:relative}
 #tip{position:absolute;pointer-events:none;z-index:3;background:var(--soft);border:1px solid var(--faint);border-radius:6px;padding:.5em .7em;display:none;white-space:nowrap;line-height:1.45}
 
-#side{grid-area:side;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto}
+#side{grid-area:side;contain:size;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto}
 #side h2{font-size:calc(1.35*var(--s));font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#side.plan{grid-template-rows:auto auto minmax(0,1fr)}#side.plan #over{display:none}#side.plan #reps{align-self:start}#side.plan td{padding:.35em 0}
+#side.plan{grid-template-rows:auto auto minmax(0,1fr)}#side.plan #over{display:none}#side.plan #reps{align-self:start}
 #over{margin-top:calc(.8*var(--u))}
-table{width:100%;border-collapse:collapse;margin-top:calc(.6*var(--u));font-variant-numeric:tabular-nums}
+table{--pad:calc(.6*var(--u));width:calc(100% + 2*var(--pad));border-spacing:0;margin:calc(.6*var(--u)) calc(-1*var(--pad)) 0;font-variant-numeric:tabular-nums}
 th{font-weight:500;color:var(--dim);text-align:right;padding:0 0 .25em;white-space:nowrap}
-td{font:600 calc(1.5*var(--s))/1.3 var(--num);text-align:right;padding:.12em 0;border-top:1px solid var(--line);white-space:nowrap}
+td{font:600 calc(1.4*var(--s))/1.24 var(--num);text-align:right;padding:.12em 0;border-top:1px solid var(--line);white-space:nowrap}
 th:first-child,td:first-child{text-align:left}th+th,td+td{padding-left:.7em}
+th:first-child,td:first-child{padding-left:var(--pad)}th:last-child,td:last-child{padding-right:var(--pad)}
 td .key{display:inline-block;width:1.1em;height:3px;border-radius:2px;background:var(--ink);vertical-align:.25em;margin-right:.45em}
 td small{font:500 var(--s) var(--txt);color:var(--dim)}
+td .zone{display:inline-block;width:.24em;height:.85em;border-radius:2px;position:absolute;left:calc(var(--pad) + 1.75em);top:50%;transform:translateY(-50%)}td:first-child{position:relative}
+tr.on td{background:#f4f2ed1f}tr.on td,tr.on+tr td{border-color:transparent}tr.on td:first-child{border-radius:.3em 0 0 .3em}tr.on td:last-child{border-radius:0 .3em .3em 0}
 tr.other td{color:var(--dim)}tr.todo td{color:var(--faint)}
 
 #low{grid-area:low}
-#body{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);column-gap:calc(1.6*var(--u))}
-#body>div{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:calc(1*var(--u));align-items:end}
-#body span{grid-column:1/-1;color:var(--dim);white-space:nowrap}#body:empty{display:none}
+/* The values stand side by side as wide as they are; what is left over stays at the right. */
+#body{display:flex;gap:calc(.6*var(--u)) calc(3.4*var(--u))}#body:empty{display:none}
+#body:has(>:nth-child(8)){column-gap:calc(2*var(--u))}
+#body>div{flex:none;display:grid;grid-template-columns:auto auto;column-gap:calc(.8*var(--u));align-items:baseline;justify-content:start}
+#body span{grid-column:1/-1;color:var(--dim);white-space:nowrap}
 #body .n{font-size:calc(2.2*var(--s));line-height:1.05}
 #body small{font:500 var(--s) var(--txt);color:var(--dim);margin-left:.2em;letter-spacing:0}
-#body svg{max-width:calc(14*var(--u));height:calc(2*var(--u));margin-bottom:calc(.35*var(--u))}
+#body em{display:inline-grid;font-style:normal;font-weight:700;white-space:nowrap;text-align:center}#body em>*{grid-area:1/1;font-weight:inherit}#body em i{visibility:hidden;font-style:normal}
 
 #foot{display:flex;align-items:center;gap:calc(2*var(--u))}
 #body:not(:empty)+#foot{padding-top:calc(.8*var(--u));border-top:1px solid var(--line);margin-top:calc(.8*var(--u))}
@@ -87,14 +92,14 @@ tr.other td{color:var(--dim)}tr.todo td{color:var(--faint)}
  #dash{--u:min(1.5cqw,1.05cqh);--s:max(12.5px,calc(1.25*var(--u)));grid-template:"head" auto "moment" auto "land" minmax(0,1.35fr) "side" minmax(0,1fr) "low" auto / minmax(0,1fr)}
  #head{flex-wrap:wrap;row-gap:calc(.4*var(--u))}#progress{order:9;flex-basis:100%;border:0;padding:0}
  #side,#side.plan{grid-template:"t r" auto "p r" auto "o r" minmax(0,1fr) / 1fr 1.05fr;column-gap:calc(2.4*var(--u))}
- #side h2{grid-area:t}#side p{grid-area:p}#over{grid-area:o}#reps{grid-area:r;margin:0}td{font-size:calc(1.3*var(--s))}
- #body{grid-auto-flow:row;grid-auto-columns:auto;grid-template-columns:repeat(4,minmax(0,1fr));row-gap:calc(.8*var(--u))}
+ #side h2{grid-area:t}#side p{grid-area:p}#over{grid-area:o}#reps{grid-area:r;margin-top:0;align-self:start}td{font-size:calc(1.3*var(--s))}
+ #body{flex-wrap:wrap}
  .tot~.tot{display:none}
 }
 /* Phone */
 @container (max-width:600px){
  #dash{--u:min(2.1cqw,1.2cqh);--s:12.5px;padding:10px 16px}
- #head{gap:2px 12px}#who{flex:1}#plan{order:8;flex-basis:100%}#progress{gap:14px}#head .n{font-size:21px}#head #progress .n{font-size:18px}#state{font-size:12.5px}
+ #head{gap:2px 12px}#who{flex:1;overflow:hidden;text-overflow:ellipsis}#plan{order:8;flex-basis:100%}#progress{gap:14px}#head .n{font-size:21px}#head #progress .n{font-size:18px}#state{font-size:12.5px}
  .panel{padding:8px 12px;border-radius:12px}#dash{--gap:8px}
  #say{font-size:18px;padding-bottom:6px;white-space:normal;height:52px;text-wrap:balance}
  #now{grid-template-columns:1fr 1fr;gap:8px 20px}
@@ -102,7 +107,7 @@ tr.other td{color:var(--dim)}tr.todo td{color:var(--faint)}
  #v3{grid-column:1/-1;display:grid!important;grid-template-columns:1fr auto;column-gap:16px;align-items:end}#v3 .big{font-size:calc(5.2*var(--u));grid-area:1/2/3/3}#v3 .meter{grid-area:2/1}#v3 .note{grid-column:1/-1}
  #side{display:none}
  #dash{grid-template:"head" auto "moment" auto "land" minmax(0,1fr) "low" auto / minmax(0,1fr)}
- #body{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 10px}#body>div{display:block}#body span{display:block;font-family:var(--num);font-size:14px}#body svg{display:none}#body .n{font-size:20px}#body span{overflow:hidden;text-overflow:ellipsis}
+ #body{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 10px}#body>div{display:block}#body span{display:block;font-family:var(--num);font-size:14px}#body em{display:none}#body .n{font-size:20px}#body span{overflow:hidden;text-overflow:ellipsis}
  #body:not(:empty)+#foot{padding-top:8px;margin-top:8px}.tot,#zname{display:none}
 }
 /* Small phone: the timeline matters more than the body values */

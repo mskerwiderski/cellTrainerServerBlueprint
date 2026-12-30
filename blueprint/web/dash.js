@@ -17,34 +17,35 @@ const T = DE ? {
   hr: "Puls", pace: "Pace", power: "Leistung", kmh: "Geschwindigkeit", split: "Split",
   avg: (x) => `${x} im Schnitt`, tot: (x) => `${x} im Schnitt`, hrShort: "Puls", maxHr: "Höchster Puls", threshold: "Schwelle", target: "Ziel", average: "Schnitt",
   ofMax: (p) => `${p} % vom Maximum`, zone: (z) => z.replace(/^Z(\d)$/, "Zone $1"), exact: "genau getroffen",
-  stopped: "steht", left: "noch", next: "Dann", at: "bei", last: "Letzter Abschnitt",
-  interval: "Intervall", intervals: (n) => `${n} ${n === 1 ? "Intervall" : "Intervalle"}`, rep: (i, n) => `Intervall ${i} von ${n}`, repeat: (i) => `Intervall ${i}, Wiederholung`,
-  percent: "% geschafft", ofIntervals: (n) => `von ${n} Intervallen`,
+  stopped: "steht", left: "noch", next: "Dann", at: "bei", last: "Letzter Step",
+  interval: "Intervall", intervals: (n) => `${n} ${n === 1 ? "Intervall" : "Intervalle"}`,
+  step: (i) => `Step ${i}`, steps: (n) => `${n} ${n === 1 ? "Step" : "Steps"}`, again: "Wiederholung", percent: "% geschafft", ofSteps: (n) => `von ${n} Steps`,
+  round: (i, n) => `Runde ${i} von ${n}`, rounds: (n) => `${n} Runden`, roundNow: ": diese Runde hell, frühere blass", roundAll: ": alle Runden übereinander, die letzte hell",
   part: { run: "Kilometer", ride: "Abschnitt", row: "Abschnitt" }, toGo: (x) => `Noch ${x}`,
   faster: "schneller", slower: "langsamer", more: "mehr", less: "weniger",
   above: "über dem Ziel", below: "unter dem Ziel", tooFast: "schneller als geplant", tooSlow: "langsamer als geplant",
-  by: (v, x) => `${v} je ${x}`, overlaid: ", übereinandergelegt", planned: "Geplantes Training", no: "Nr.", length: "Länge", toTarget: "± Ziel", end: "Ende", after: "nach 1′", noData: "keine Daten",
+  by: (v, x) => `${v} je ${x}`, overlaid: ", übereinandergelegt", planned: "Geplantes Training", no: "Nr.", length: "Länge", actual: "Ist", stillLeft: (x) => `noch ${x}`, end: "Ende", noData: "keine Daten",
   running: "läuft", recovery: "Erholung",
   zones: { hr: "Zeit in Herzfrequenzzonen", power: "Zeit in Leistungszonen", speed: "Zeit in Tempozonen" },
-  climbed: "m bergauf", mark: "DFA α1, Marke", session: "Verlauf der Session", minutes: "min",
+  climbed: "m bergauf", session: "Verlauf der Session", minutes: "min",
   m: { dfa: "DFA α1", smo2: "SmO₂", power: "Leistung", speed: "Tempo", cadence: "Kadenz", stride: "Schrittlänge",
-    coreTemp: "Kerntemperatur", glucose: "Glukose", incline: "Steigung", rmssd: "RMSSD", hsi: "Hitzebelastung", roomTemp: "Raumtemperatur" },
-  strokes: "Schlagzahl",
+    coreTemp: "Kerntemperatur", glucose: "Glukose", incline: "Steigung", roomTemp: "Raumtemperatur" },
+  strokes: "Schlagzahl", dfa: ["locker", "aerob", "Schwelle", "intensiv"], trend: ["fällt", "stabil", "steigt"], heat: (n, hsi) => `Stufe ${n} · HSI ${hsi}`,
   say: {
     lost: (s) => `Seit ${s} keine Daten. Du siehst den letzten Stand.`,
-    doneAll: (n, off, u) => `Alle ${n} Intervalle geschafft${off == null ? "" : `, höchstens ${off} ${u} neben dem Ziel`}.`,
-    doneSome: (k, n) => `${k} von ${n} Intervallen geschafft.`,
+    doneAll: (off, u) => `Alle Intervalle geschafft${off == null ? "" : `, höchstens ${off} ${u} neben dem Ziel`}.`,
+    doneSome: (k, n) => `${k} von ${n} Steps geschafft.`,
     doneFree: (km, hr) => `${km} km geschafft${hr ? `, Puls im Schnitt ${hr}` : ""}.`,
     paused: (hr) => `Pause${hr ? `. Puls ${hr}` : ""}.`,
     split: (part, i, v) => `${part} ${i} in ${v}`,
     warm: (name, t) => `${name}. Noch ${t} bis zum ersten Intervall.`,
-    recovering: (i, d) => `Erholung nach Intervall ${i}: Puls bisher ${schlag(d)} gefallen.`,
-    recovered: (i, d, p) => `Puls nach Intervall ${i} in einer Minute um ${d} gefallen${p == null ? "" : `, davor um ${p}`}.`,
+    recovering: (i, d) => `Erholung nach Step ${i}: Puls bisher ${schlag(d)} gefallen.`,
+    recovered: (i, d, p) => `Puls nach Step ${i} in einer Minute um ${d} gefallen${p == null ? "" : `, davor um ${p}`}.`,
     starting: (name, goal) => `${name} läuft an${goal ? `. Ziel ${goal}` : ""}.`,
     onTarget: "im Ziel", off: (n, u, w) => `${u === "s/km" || u === "s" ? "läuft" : "liegt"} ${n} ${u} ${w}`,
     hr: (hr) => `, Puls bei ${hr}`,
     cmp: (d, what) => d > 1 ? `, Puls ${schlag(d)} höher als ${what}` : d < -1 ? `, Puls ${schlag(-d)} niedriger als ${what}` : `, Puls wie ${what}`,
-    lastRep: "im letzten", inRep: (i) => `in Intervall ${i}`, repeat: (i) => `Wiederholung von Intervall ${i}`, part: (p, i) => `bei ${p} ${i}`,
+    lastRep: "im letzten", inRep: (i) => `in Step ${i}`, repeat: (i) => `Wiederholung von Step ${i}`, part: (p, i) => `bei ${p} ${i}`,
     going: "Die Session läuft.",
   },
   start: {
@@ -65,33 +66,34 @@ const T = DE ? {
   avg: (x) => `Average ${x.toLowerCase()}`, tot: (x) => `${x} average`, hrShort: "HR", maxHr: "Highest heart rate", threshold: "Threshold", target: "Target", average: "Average",
   ofMax: (p) => `${p}% of maximum`, zone: (z) => z.replace(/^Z(\d)$/, "Zone $1"), exact: "spot on",
   stopped: "stopped", left: "left", next: "Then", at: "at", last: "Last step",
-  interval: "Interval", intervals: (n) => `${n} ${n === 1 ? "interval" : "intervals"}`, rep: (i, n) => `Interval ${i} of ${n}`, repeat: (i) => `Interval ${i}, repeat`,
-  percent: "% done", ofIntervals: (n) => `of ${n} intervals`,
+  interval: "Interval", intervals: (n) => `${n} ${n === 1 ? "interval" : "intervals"}`,
+  step: (i) => `Step ${i}`, steps: (n) => `${n} ${n === 1 ? "step" : "steps"}`, again: "repeat", percent: "% done", ofSteps: (n) => `of ${n} steps`,
+  round: (i, n) => `Round ${i} of ${n}`, rounds: (n) => `${n} rounds`, roundNow: ": this round bright, earlier ones faint", roundAll: ": all rounds overlaid, the last one bright",
   part: { run: "Kilometre", ride: "Split", row: "Split" }, toGo: (x) => `${x} to go`,
   faster: "faster", slower: "slower", more: "more", less: "less",
   above: "above target", below: "below target", tooFast: "faster than planned", tooSlow: "slower than planned",
-  by: (v, x) => `${v} by ${x.toLowerCase()}`, overlaid: ", overlaid", planned: "Planned workout", no: "No.", length: "Length", toTarget: "± target", end: "End", after: "after 1′", noData: "no data",
+  by: (v, x) => `${v} by ${x.toLowerCase()}`, overlaid: ", overlaid", planned: "Planned workout", no: "No.", length: "Length", actual: "Actual", stillLeft: (x) => `${x} left`, end: "End", noData: "no data",
   running: "running", recovery: "Recovery",
   zones: { hr: "Time in heart rate zones", power: "Time in power zones", speed: "Time in pace zones" },
-  climbed: "m climbed", mark: "DFA α1, mark", session: "The session so far", minutes: "min",
+  climbed: "m climbed", session: "The session so far", minutes: "min",
   m: { dfa: "DFA α1", smo2: "SmO₂", power: "Power", speed: "Speed", cadence: "Cadence", stride: "Step length",
-    coreTemp: "Core temp.", glucose: "Glucose", incline: "Incline", rmssd: "RMSSD", hsi: "Heat strain", roomTemp: "Room temp." },
-  strokes: "Stroke rate",
+    coreTemp: "Core temp.", glucose: "Glucose", incline: "Incline", roomTemp: "Room temp." },
+  strokes: "Stroke rate", dfa: ["easy", "aerobic", "threshold", "hard"], trend: ["falling", "steady", "rising"], heat: (n, hsi) => `Level ${n} · HSI ${hsi}`,
   say: {
     lost: (s) => `No data for ${s}. You see the last state.`,
-    doneAll: (n, off, u) => `All ${n} intervals done${off == null ? "" : `, at most ${off} ${u} off target`}.`,
-    doneSome: (k, n) => `${k} of ${n} intervals done.`,
+    doneAll: (off, u) => `All intervals done${off == null ? "" : `, at most ${off} ${u} off target`}.`,
+    doneSome: (k, n) => `${k} of ${n} steps done.`,
     doneFree: (km, hr) => `${km} km done${hr ? `, average heart rate ${hr}` : ""}.`,
     paused: (hr) => `Paused${hr ? `. Heart rate ${hr}` : ""}.`,
     split: (part, i, v) => `${part} ${i} in ${v}`,
     warm: (name, t) => `${name}. ${t} until the first interval.`,
-    recovering: (i, d) => `Recovery after interval ${i}: heart rate down ${d} so far.`,
-    recovered: (i, d, p) => `Heart rate fell by ${d} in the minute after interval ${i}${p == null ? "" : `, by ${p} the time before`}.`,
+    recovering: (i, d) => `Recovery after step ${i}: heart rate down ${d} so far.`,
+    recovered: (i, d, p) => `Heart rate fell by ${d} in the minute after step ${i}${p == null ? "" : `, by ${p} the time before`}.`,
     starting: (name, goal) => `${name} starting${goal ? `. Target ${goal}` : ""}.`,
     onTarget: "on target", off: (n, u, w) => `is ${n} ${u} ${w}`,
     hr: (hr) => `, heart rate ${hr}`,
     cmp: (d, what) => d > 1 ? `, heart rate ${beats(d)} higher than ${what}` : d < -1 ? `, heart rate ${beats(-d)} lower than ${what}` : `, heart rate as ${what}`,
-    lastRep: "in the last one", inRep: (i) => `in interval ${i}`, repeat: (i) => `Repeat of interval ${i}`, part: (p, i) => `in ${p.toLowerCase()} ${i}`,
+    lastRep: "in the last one", inRep: (i) => `in step ${i}`, repeat: (i) => `Repeat of step ${i}`, part: (p, i) => `in ${p.toLowerCase()} ${i}`,
     going: "The session is running.",
   },
   start: {
@@ -172,14 +174,41 @@ const withPace = (S) => S.map((s, i) => {
   return { ...s, speed: s.active > b.active ? (s.dist - b.dist) / (s.active - b.active) * 3600 : null };
 });
 
+const near = (a, b) => a == null || b == null ? a == null && b == null : Math.abs(a - b) <= Math.abs(a) * .01;
+const sameLength = (a, b) => a.isDistance === b.isDistance && Math.abs(a.len - b.len) <= Math.max(1, a.len * .02);
+const sameTarget = (a, b) => near(a.from, b.from) && near(a.to, b.to), equal = (a, b) => sameLength(a, b) && sameTarget(a, b);
+/** What a step asks for, as it was at first. */
+const effort = (r, L) => ({ len: r.asked.dist ?? r.asked.len, isDistance: r.asked.dist != null, from: goalAt(r.step, L, 0), to: goalAt(r.step, L, 1) });
+
+/** The repeated blocks of a workout, "5 × (2 min, 1 min, 1 min, 5 min)": first step, steps of one round, how many,
+ *  and the step behind the last one. Length and target decide, never the names of the steps; null stands for a step
+ *  that never repeats (warm-up, cool-down). The last round may lack its end: 4 × (4 min, 2 min), 4 min. */
+function findRounds(E) {
+  const found = [];
+  for (let i = 0; i < E.length;) {
+    let best = null;                     // the block that covers the most steps, of two equal ones the shorter round
+    for (let size = 1; i + 2 * size <= E.length; size++) {
+      let end = i + size;
+      while (end < E.length && E[end - size] && E[end] && equal(E[end - size], E[end])) end++;
+      let count = Math.floor((end - i) / size);
+      if (count < 2) continue;
+      const rest = (end - i) % size;
+      if (rest && rest * 2 >= size) count++; else end -= rest;
+      if (end > (best?.end ?? 0)) best = { first: i, size, count, end };
+    }
+    if (best) found.push(best);
+    i = best ? best.end : i + 1;
+  }
+  return found;
+}
+const isIn = (R, i) => i != null && i >= R.first && i < R.end;
+const roundOf = (R, i) => Math.min(R.count - 1, Math.floor(Math.max(0, i - R.first) / R.size));
+
 /** Which intervals may lie on top of each other: curves say something only among efforts that ask for the
  *  same thing. Per effort the positions of its set. In this order: equal neighbours (3 × 5 min); neighbours
  *  with one target and different lengths (2-4-6-4-2); equal ones apart from each other (all "overs" of
  *  over-unders); neighbours of one length with different targets. What is left stands alone. */
 function repSets(E) {
-  const near = (a, b) => a == null || b == null ? a == null && b == null : Math.abs(a - b) <= Math.abs(a) * .01;
-  const sameLength = (a, b) => a.isDistance === b.isDistance && Math.abs(a.len - b.len) <= Math.max(1, a.len * .02);
-  const sameTarget = (a, b) => near(a.from, b.from) && near(a.to, b.to), equal = (a, b) => sameLength(a, b) && sameTarget(a, b);
   const set = E.map(() => null), join = (list) => { if (list.length > 1) for (const i of list) set[i] = list; };
   const neighbours = (belongs) => {
     let run = [];
@@ -241,11 +270,10 @@ function model(m) {
   const L = leadOf(m.sport, basis, has);
   let reps, sets, block = null;
   if (work) {
-    // All steps, done and to come, with their place in the plan. The intervals are numbered by the plan.
+    // All steps, done and to come, with their place in the plan. An interval has the number of its step.
     const now = runs[runs.length - 1]?.set ?? 0, base = plan.length - ahead.length, finished = new Set();
     const slots = [...runs, ...ahead.map((step, i) => ({ step: { ...step, index: base + i }, set: now }))];
     for (const y of slots.slice(runs.length)) y.planned = runs.find((r) => r.step.index === y.step.index && r.set === now)?.planned || y.step;
-    const number = (i) => plan[i] ? plan.slice(0, i + 1).filter((s) => kindOf(s) === work).length : Math.max(0, ...reps.map((r) => r.no)) + 1;
     const easyAfter = (i) => {
       let t = 0;
       for (let j = i + 1; j < slots.length && isEasy(slots[j].step); j++) if (slots[j + 1]?.step.index !== slots[j].step.index) t += slots[j].step.duration || 0;   // started again: it counts once
@@ -256,7 +284,7 @@ function model(m) {
       if (kindOf(y.step) !== work || y.set !== now || y.replaced) return;
       // It recovers as long as easy steps follow, not in the next effort.
       const r = rep(S, y, reps.length, n, L, runs.slice(i + 1).find((z) => !isEasy(z.step))?.start ?? n);
-      r.no = number(y.step.index);
+      r.no = y.step.index + 1;
       r.again = finished.has(y.step.index);
       r.label = r.again ? `${r.no} ↻` : `${r.no}`;
       if (y.end != null && !y.cut) finished.add(y.step.index);
@@ -265,7 +293,7 @@ function model(m) {
       y.rep = r;
       reps.push(r);
     });
-    sets = repSets(reps.map((r) => ({ len: r.asked.dist ?? r.asked.len, isDistance: r.asked.dist != null, from: goalAt(r.step, L, 0), to: goalAt(r.step, L, 1) })));
+    sets = repSets(reps.map((r) => effort(r, L)));
   } else {
     // One long effort: its own kilometres. A single step over the whole session is no block.
     const effort = runs.slice().reverse().find((r) => ["interval", "active"].includes(kindOf(r.step)));
@@ -276,11 +304,22 @@ function model(m) {
     if (block && effort.end != null && tail?.open) { tail.open = false; tail.cut = true; }      // the block is over, its last kilometre stays short
     sets = reps.map(() => [...reps.keys()]);
   }
+  // Every step of the plan with what came out of it, its last attempt if there were more. Without a plan: what was done.
+  const nowSet = runs[runs.length - 1]?.set ?? 0;
+  const steps = basis.map((step, i) => {
+    const mine = plan.length ? runs.filter((y) => y.step.index === i && y.set === nowSet) : [runs[i]];
+    const r = rep(S, mine.filter((y) => !y.replaced).pop() || { step, planned: mine[0]?.planned || step }, i, n, L, n);
+    r.no = i + 1;
+    return r;
+  });
+  const rounds = findRounds(steps.map((r, i) => ["warmup", "cooldown"].includes(kindOf(basis[i])) ? null : effort(r, L)));
+  const last = runs[runs.length - 1]?.step.index, stepIndex = steps[last] ? last : null;      // the running step, or the last one
   const gaps = [];               // the receiver was away and an older app did not fill it in
   for (let i = 1; i < S.length; i++) if (S[i].active - S[i - 1].active > GAP_SECONDS) gaps.push([S[i - 1].active, S[i].active]);
 
   const z = app.data.stats.zones || {}, zoneKey = zoneOrder(m.sport, L.key).find((k) => z[k] && has(k)) || null;
-  return { m, S, x, n, ended, state, quiet, plan, runs, cur, ahead, work, reps, sets, block, gaps, L, has, zones: z, zoneKey, total: work ? Math.max(count(work), ...reps.map((r) => r.no)) : 0 };
+  return { m, S, x, n, ended, state, quiet, plan, runs, cur, ahead, work, reps, sets, block, gaps, L, has, zones: z, zoneKey, steps, rounds, stepIndex, total: steps.length,
+    intervals: work ? Math.max(count(work), new Set(reps.map((r) => r.no)).size) : 0 };
 }
 
 /** The samples of the active seconds `from`…`to`. */
@@ -298,16 +337,31 @@ const isDone = (r) => r.a.length > 0 && !r.open && !r.cut;
 const repAhead = (M, i) => kindOf(M.ahead[i]) !== M.work ? null
   : M.reps[M.reps.length - M.ahead.slice(i).filter((s) => kindOf(s) === M.work).length];
 
-/** How far the workout is: seconds to go (null when it is over), share of the plan, intervals done, each one once.
+/** How far the workout is: seconds to go (null when it is over), share of the plan, number of the running step.
  *  Null without a workout, and before its first step. */
 function progress(M) {
   const last = M.runs[M.runs.length - 1], secs = (s) => s.duration ?? (isNum(s.distance) ? s.distance / 1000 / (s.target?.speed || 10) * 3600 : 0);
   const sum = (list) => list.reduce((t, s) => t + secs(s), 0), whole = sum(M.plan);
   if (!last || !M.plan[last.step.index] || !whole) return null;
   const rest = (M.cur ? left(M).seconds : last.cut ? Math.max(0, secs(last.step) - (last.end - last.start)) : 0) + sum(M.plan.slice(last.step.index + 1));
-  return { rest: M.cur ? rest : null, frac: Math.min(1, Math.max(0, 1 - rest / whole)), done: doneCount(M) };
+  return { rest: M.cur ? rest : null, frac: Math.min(1, Math.max(0, 1 - rest / whole)), step: last.step.index + 1 };
 }
-const doneCount = (M) => new Set(M.reps.filter(isDone).map((r) => r.no)).size;
+const stepsDone = (M) => M.steps.filter(isDone).length;
+
+/** The repeated block on screen: the running one, else the last one that began. At the end the longest. */
+function shownRounds(M) {
+  const begun = M.rounds.filter((R) => M.steps[R.first].a.length), time = (R) => M.steps.slice(R.first, R.end).reduce((t, r) => t + r.a.length, 0);
+  if (M.stepIndex == null) return null;
+  if (M.ended) return begun.reduce((a, R) => !a || time(R) > time(a) ? R : a, null);
+  return M.rounds.find((R) => isIn(R, M.stepIndex)) || begun.filter((R) => R.first <= M.stepIndex).pop() || null;
+}
+/** Planned seconds of a step, as it was at first. */
+const plannedSeconds = (r, L) => r.asked.dist != null ? r.asked.dist / 1000 / Math.max(1, L.key === "speed" ? goalAt(r.step, L) ?? 10 : 10) * 3600 : r.asked.len;
+/** Colour of the zone a step asks for; grey without a target or without zones for it. */
+const plannedColor = (M, r) => {
+  const Z = M.L.key === M.zoneKey ? M.zones[M.zoneKey] : null;
+  return Z && r.goal > 0 ? zoneColor(Z, zoneIndex(Z, r.goal)) : "var(--faint)";
+};
 
 /** The intervals shown on top of each other: those comparable with the running one, or the last one.
  *  At the end the set that took the longest. */
@@ -384,12 +438,12 @@ function left(M) {
 // ---------------------------------------------------------------- one sentence, by rules only
 function say(M) {
   const { x, L, reps, cur, n } = M, tx = T.say, hrNow = isNum(x.hr) ? x.hr : null;
-  const started = reps.filter((r) => r.a.length), done = reps.filter(isDone), count = doneCount(M);      // a repeat is no further one
+  const started = reps.filter((r) => r.a.length), done = reps.filter(isDone);
   const finished = () => {
     if (!M.work) return tx.doneFree(fmt(x.dist, 2), M.has("hr") ? fmt(mean(M.S, "hr")) : "");
-    if (count < M.total) return tx.doneSome(count, M.total);
+    if (new Set(done.map((r) => r.no)).size < M.intervals) return tx.doneSome(stepsDone(M), M.total);      // a repeat is no further one
     const offs = done.filter((r) => isNum(r.goal) && isNum(r.main)).map((r) => Math.abs(L.off(r.main, r.goal)));
-    return tx.doneAll(count, offs.length ? fmt(Math.max(...offs), L.key === "speed" && L.du === "km/h" ? 1 : 0) : null, L.du);
+    return tx.doneAll(offs.length ? fmt(Math.max(...offs), L.key === "speed" && L.du === "km/h" ? 1 : 0) : null, L.du);
   };
   if (M.state === "lost") return tx.lost(M.quiet < 90 ? `${Math.round(M.quiet)} s` : `${Math.round(M.quiet / 60)} min`);
   if (M.ended) return finished();
@@ -408,7 +462,7 @@ function say(M) {
     const cmp = b && isNum(a.hr) && isNum(b.hr) ? tx.cmp(Math.round(a.hr - b.hr), tx.part(part, b.i + 1)) : isNum(a.hr) ? tx.hr(fmt(a.hr)) : "";
     return `${tx.split(part, a.i + 1, clock(time))}${cmp}.`;
   }
-  const s = cur.step, r = cur.rep, into = Math.round(n - cur.start), name = !r ? nameOf(s, M) : r.again ? tx.repeat(r.no) : `${T.interval} ${r.no}`;
+  const s = cur.step, r = cur.rep, into = Math.round(n - cur.start), name = !r ? nameOf(s, M) : r.again ? tx.repeat(r.no) : T.step(r.no);
   const after = started[started.length - 1];
   if (!r && after && kindOf(s) !== "cooldown" && M.ahead.some((y) => kindOf(y) === M.work)) {     // recovery
     const fell = isNum(after.endHr) && hrNow != null ? after.endHr - hrNow : null;
@@ -487,7 +541,7 @@ const pair = (a, b) => `<b>${esc(a)}</b> <span class="dim">${esc(b || "")}</span
 
 function leadCard(M) {
   const { L, x, S, cur } = M, all = mean(S, L.key);
-  if (M.ended) return card("v1", T.avg(L.name), L.f(all), L.unit, "", M.work ? `<b>${esc(T.intervals(doneCount(M)))}</b>` : "");
+  if (M.ended) return card("v1", T.avg(L.name), L.f(all), L.unit, "", M.total ? `<b>${esc(T.steps(stepsDone(M)))}</b>` : "");
   const v = M.state === "paused" ? null : L.key === "power" ? mean(S.slice(-3), "power") : x[L.key];
   const goal = cur ? goalAt(cur.step, L, left(M).frac || 0) : null, ref = goal ?? (cur ? null : all), moving = isNum(v) && v > .5;
   const name = L.name, zone = zoneNow(M), Z = goal == null && M.zoneKey === L.key ? M.zones[L.key] : null;
@@ -534,22 +588,25 @@ function stepCard(M) {
     note = pair(`${T.next} ${nameOf(next, M)}`, `${len} ${goalText(L, goalAt(next, L))}`);
   }
   const open = rest.frac == null;
-  card("v3", r ? r.again ? T.repeat(r.no) : T.rep(r.no, M.total) : nameOf(s, M), open ? clock(rest.into) : rest.meters != null ? fmt(rest.meters) : clock(rest.seconds),
+  card("v3", `${T.step(s.index + 1)}, ${r?.again ? T.again : nameOf(s, M)}`, open ? clock(rest.into) : rest.meters != null ? fmt(rest.meters) : clock(rest.seconds),
     open ? "" : rest.meters != null ? `m ${T.left}` : T.left, open ? "" : bar(rest.frac), note);
 }
 
 function numbers(M) {
   const { m, x, L } = M;
-  put(q("#who a"), esc(athlete(m.profile) || m.user || ""));
-  q("#plan").textContent = [T.sport[m.sport], m.workout?.name].filter(Boolean).join(", ");
+  const full = athlete(m.profile) || m.user || "", who = q("#who a"), plan = q("#plan");
+  plan.textContent = [T.sport[m.sport], m.workout?.name].filter(Boolean).join(", ");
   const p = progress(M), part = (v, unit) => `<span class="n">${v}<small>${esc(unit)}</small></span>`;
   put(q("#progress"), !p ? "" : (p.rest == null ? "" : part(clock(p.rest), T.left)) + part(Math.floor(p.frac * 100), T.percent)      // 100 % only when nothing is left
-    + (M.total ? part(p.done, T.ofIntervals(M.total)) : ""));
+    + (M.total ? part(p.step, T.ofSteps(M.total)) : ""));
   put(q("#time"), clock(M.n));
   put(q("#dist"), `${fmt(x.dist || 0, 2)}<small>km</small>`);
   q("#dash").className = M.state;
   q("#state span").textContent = T.state[M.state];
-  document.title = `${q("#who").textContent} · ${T.state[M.state]}`;
+  // Time and distance never give way: the name shrinks to the first one, then the workout is cut off.
+  who.textContent = full;
+  if ([plan, q("#who")].some((el) => el.scrollWidth > el.clientWidth) && m.profile?.firstName) who.textContent = m.profile.firstName;
+  document.title = `${full} · ${T.state[M.state]}`;
   const zone = M.state === "live" ? zoneNow(M) : null;       // the zone of the moment lights the panel, softly
   q("#dash").style.setProperty("--glow", zone ? zone.color : "transparent");
   fit(say(M));
@@ -571,7 +628,7 @@ function numbers(M) {
   put(q("#tots"), tot.map(([a, b]) => `<span class="tot dim"><span class="n">${esc(a)}</span> ${esc(b)}</span>`).join(""));
 }
 
-// ---------------------------------------------------------------- intervals side by side
+// ---------------------------------------------------------------- steps and rounds
 const fade = (k, n) => k === n - 1 ? 1 : .32 + .3 * (k + 1) / n;
 
 /** What the intervals have in common: "5 × 4:00 at 4:27", "2-4-6-4-2 min at 225 W". */
@@ -585,47 +642,119 @@ function setName(M, all) {
   return new Set(set.map((r) => L.f(r.goal))).size === 1 ? `${what} ${goalText(L, first.goal)}`.trim() : what;
 }
 
-/** Before the first interval: the workout in its sets, with the recovery between them. */
-function planTable(M) {
-  const rows = [];
-  for (const [s, r] of [...M.runs.filter((y) => !y.replaced).map((y) => [y.step, y.rep]), ...M.ahead.map((y, i) => [y, repAhead(M, i)])]) {
-    if (r) {
-      const set = M.sets[r.i], easy = set.length > 1 ? r.easyLen : 0;
-      if (set.find((k) => !M.reps[k].cut) === r.i) rows.push(`<tr><td>${esc(setName(M, set.map((k) => M.reps[k])))}</td><td><small>${easy ? `${T.recovery} ${clock(easy)}` : ""}</small></td></tr>`);
-    } else if (["warmup", "cooldown"].includes(kindOf(s))) {
-      rows.push(`<tr><td><small>${esc(nameOf(s, M))}</small></td><td><small>${isNum(s.distance) ? meters(s.distance) : clock(s.duration || 0)}</small></td></tr>`);
-    }
+/** With a workout: its rounds on top of each other and every step in a list. Without one: kilometres or splits. */
+function side(M) {
+  const { L, reps, work, block } = M, hr = M.has("hr"), box = q("#side"), what = hr ? T.hr : L.name;
+  const css = getComputedStyle(box), s = parseFloat(css.fontSize), beside = css.gridTemplateColumns.split(" ").length > 1;      // upright: the list stands beside the curves
+  /** How many rows fit, with the curves above them or not. */
+  const fits = (curves, most) => Math.max(3, Math.min(most, Math.floor(((box.clientHeight - s * (beside ? 1.5 : 5)) * (curves && !beside ? .62 : 1) - s * 1.6) / (s * 2.05))));
+  if (!work) {
+    const rows = fits(true, 6), vis = comparable(M).filter((r) => r.a.length > 1 && !r.cut).slice(-rows), by = T.by(what, T.part[M.m.sport] || T.part.ride);
+    q("#side h2").textContent = block ? `${isNum(block.distance) ? meters(block.distance) : clock(block.duration || 0)} ${goalText(L, goalAt(block, L, .5))}`.trim() : by;
+    q("#side p").textContent = block ? by : "";
+    box.classList.remove("plan");
+    overlay(M, vis, by);
+    return splitTable(M, vis, rows);
   }
-  return rows.slice(0, 8).join("");
+  const R = shownRounds(M), set = comparable(M), alike = R || set.length < 2 ? [] : set.filter((r) => r.a.length > 1 && !r.cut).slice(-6), curves = !!R || !!alike.length;
+  const now = M.stepIndex, inside = !!R && isIn(R, now);
+  q("#side h2").textContent = R ? (M.ended || !inside ? T.rounds(R.count) : T.round(roundOf(R, now) + 1, R.count)) : curves ? setName(M, set) : T.planned;
+  q("#side p").textContent = R ? what + (roundOf(R, now) === 0 ? "" : M.ended || !inside ? T.roundAll : T.roundNow) : curves ? what + (alike.length > 1 ? T.overlaid : "") : "";
+  box.classList.toggle("plan", !curves);
+  if (R) roundChart(M, R, q("#side h2").textContent); else if (curves) overlay(M, alike, what);
+  stepTable(M, fits(curves, curves ? 7 : 12));
 }
 
-function side(M) {
-  const { L, reps, work, block, ended } = M, hr = M.has("hr"), box = q("#side"), rows = box.clientHeight < 240 ? 4 : box.clientHeight < 300 ? 5 : 6;
-  const started = reps.filter((r) => r.a.length > 1), set = comparable(M), vis = set.filter((r) => r.a.length > 1 && !r.cut).slice(-rows);
-  const from = Math.max(0, Math.min(reps.length - rows, started.length - rows + (ended || started.length === reps.length ? 0 : 1)));
-  const shown = reps.slice(from, from + rows), word = work ? T.interval : T.part[M.m.sport] || T.part.ride, by = T.by(hr ? T.hr : L.name, word);
-  const isPlan = !!work && !vis.length;
-  q("#side h2").textContent = isPlan ? T.planned : work ? setName(M, set)
-    : block ? `${isNum(block.distance) ? meters(block.distance) : clock(block.duration || 0)} ${goalText(L, goalAt(block, L, .5))}`.trim() : by;
-  q("#side p").textContent = isPlan ? "" : work ? (hr ? T.hr : L.name) + (vis.length > 1 ? T.overlaid : "") : block ? by : "";
-  box.classList.toggle("plan", isPlan);
-  overlay(M, vis, by);
-  if (isPlan) return put(q("#reps"), planTable(M));
+/** What was, what is on, what comes: three steps before the running one, the rest behind it. */
+function stepTable(M, rows) {
+  const { L, steps, cur } = M, from = Math.max(0, Math.min(steps.length - rows, (M.stepIndex ?? 0) - Math.min(3, Math.floor(rows / 2))));
+  const goals = steps.some((r) => r.goal != null), two = M.has("hr") && L.key !== "hr", cell = (v) => `<td>${v}</td>`;
+  const goal = (r) => {                  // "216", for a ramp "87–109"
+    const a = goalAt(r.step, L, 0), b = goalAt(r.step, L, 1);
+    return a == null ? "" : L.f(a) === L.f(b) ? L.f(a) : `${L.f(a)}–${L.f(b)}`;
+  };
+  put(q("#reps"), `<tr><th>${T.no}</th><th>${T.length}</th>${goals ? `<th>${T.target}</th>` : ""}<th>${T.actual}</th>${two ? `<th>${T.hrShort}</th>` : ""}</tr>`
+    + steps.slice(from, from + rows).map((r) => {
+      const on = cur?.step.index === r.i, begun = r.a.length > 0, rest = on ? left(M) : null;
+      const length = rest?.frac != null ? T.stillLeft(rest.meters != null ? meters(rest.meters) : clock(rest.seconds)) : r.dist != null || r.len ? lengthText(r) : "";
+      return `<tr class="${on ? "on" : !begun || r.cut ? "todo" : "other"}"><td>${r.no}<span class="zone" style="background:${plannedColor(M, r)};opacity:${begun || on ? 1 : .55}"></span></td>`
+        + cell(length) + (goals ? cell(goal(r)) : "") + cell(begun ? L.f(r.main) : "") + (two ? cell(begun ? fmt(r.hr) : "") : "") + "</tr>";
+    }).join(""));
+}
 
-  const goals = work && reps.some((r) => isNum(r.goal)), recs = work && reps.some((r) => r.rec != null), two = hr && L.key !== "hr";
-  const lengths = work && new Set(shown.map(lengthText)).size > 1;      // takes the place of the heart rate at the end
-  const cell = (v) => `<td>${v}</td>`, running = `<small>${T.running}</small>`;
-  put(q("#reps"), reps.length ? `<tr><th>${work ? T.no : word}</th>${lengths ? `<th>${T.length}</th>` : ""}<th>${L.name}</th>${goals ? `<th>${T.toTarget}</th>` : ""}`
-    + `${two ? `<th>${T.hrShort} Ø</th>${lengths ? "" : `<th>${T.end}</th>`}` : ""}${recs ? `<th>${T.after}</th>` : ""}</tr>` + shown.map((r) => {
-    const on = r.a.length > 1, k = vis.indexOf(r), o = on && isNum(r.goal) && isNum(r.main) && r.a.length > 20 ? L.off(r.main, r.goal) : null;
-    const sign = o > 0 ? "+" : o < 0 ? "−" : "±", now = on && r.open && !ended;
-    return `<tr class="${!on || r.cut ? "todo" : k < 0 ? "other" : ""}"><td><span class="key" style="opacity:${k < 0 ? 0 : fade(k, vis.length)}"></span>${r.label}</td>`
-      + (lengths ? cell(lengthText(r)) : "")
-      + cell(on ? L.f(r.main) : isNum(r.goal) ? L.f(r.goal) : "")
-      + (goals ? cell(o == null ? "" : `${sign}${fmt(Math.abs(o), L.du === "km/h" ? 1 : 0)} <small>${L.du.replace("/km", "")}</small>`) : "")
-      + (two ? cell(on ? fmt(r.hr) : "") + (lengths ? "" : cell(!on ? "" : now ? running : fmt(r.endHr))) : "")
-      + (recs ? cell(lengths && now ? running : r.rec == null ? "" : `${r.rec > 0 ? "−" : r.rec < 0 ? "+" : "±"}${fmt(Math.abs(r.rec))}`) : "") + "</tr>";
-  }).join("") : "");
+/** The last kilometres or splits. */
+function splitTable(M, vis, rows) {
+  const { L, reps } = M, two = M.has("hr") && L.key !== "hr", cell = (v) => `<td>${v}</td>`;
+  put(q("#reps"), !reps.length ? "" : `<tr><th>${T.part[M.m.sport] || T.part.ride}</th><th>${L.key === "speed" && L.du === "km/h" ? T.m.speed : L.name}</th>${two ? `<th>${T.hrShort} Ø</th><th>${T.end}</th>` : ""}</tr>`
+    + reps.slice(-rows).map((r) => {
+      const k = vis.indexOf(r);
+      return `<tr class="${k < 0 ? "other" : ""}"><td><span class="key" style="opacity:${k < 0 ? 0 : fade(k, vis.length)}"></span>${r.label}</td>${cell(L.f(r.main))}`
+        + (two ? cell(fmt(r.hr)) + cell(r.open && !M.ended ? `<small>${T.running}</small>` : fmt(r.endHr)) : "") + "</tr>";
+    }).join(""));
+}
+
+const UNDER = `<defs><linearGradient id="under" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#f4f2ed" stop-opacity=".16"/><stop offset="1" stop-color="#f4f2ed" stop-opacity=".01"/></linearGradient></defs>`;
+const dot = (p) => `<circle cx="${p[0]}" cy="${p[1]}" r="5.5" fill="var(--ink)" stroke="var(--panel)" stroke-width="2"/>`;
+
+/** The heart rate of whole rounds on top of each other. Every step is drawn at its place in the round, so an
+ *  extended or shortened one moves nothing; the band below shows which step it is, in the colour of its zone. */
+function roundChart(M, R, name) {
+  const { L, steps, S } = M, hr = M.has("hr"), key = hr ? "hr" : L.key, svg = q("#over svg"), W = svg.clientWidth, H = svg.clientHeight, fs = fontSize();
+  const pattern = steps.slice(R.first, R.first + R.size), starts = [];      // the first round stands for all
+  let dur = 0;
+  for (const r of pattern) { starts.push(dur); dur += plannedSeconds(r, L); }
+  svg.setAttribute("aria-label", name);
+  if (W < 40 || H < 40 || !dur) return put(svg, "");
+  /** Stretches of [time in the round, value]; a hole or a skipped step begins a new one. */
+  const curve = (k) => {
+    const first = R.first + k * R.size, parts = [];
+    let last = -Infinity;
+    for (let i = first; i < Math.min(R.end, first + R.size); i++) {
+      const r = steps[i], a = r.a, plan = plannedSeconds(r, L);
+      if (!a.length) continue;
+      const begin = a[0].active, share = r.asked.dist != null ? plan / Math.max(plan, a[a.length - 1].active - begin + 1) : 1;      // a distance step fills its place
+      const at0 = bisect(S, begin);
+      for (let j = 0; j < a.length; j = j < a.length - 1 ? Math.min(j + 3, a.length - 1) : j + 1) {
+        const t = (a[j].active - begin) * share;
+        if (t > plan) break;             // the extension has no place in the round
+        const v = mean(S.slice(Math.max(0, at0 + j - 4), at0 + j + 5), key);      // whole beats would draw stairs
+        if (!(v > 0)) continue;
+        const at = starts[i - first] + t;
+        if (at - last > GAP_SECONDS || !parts.length) parts.push([]);
+        parts[parts.length - 1].push([at, v]);
+        last = at;
+      }
+    }
+    return parts;
+  };
+  const begun = [...Array(R.count).keys()].filter((k) => steps.slice(R.first + k * R.size, Math.min(R.end, R.first + (k + 1) * R.size)).some((r) => r.a.length));
+  const curves = begun.slice(-6).map(curve).filter((c) => c.length), vals = curves.flat(2).map((p) => p[1]);
+  if (!vals.length) return put(svg, "");
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hr) { lo = Math.floor((lo - 2) / 10) * 10; hi = Math.ceil((hi + 2) / 10) * 10; } else { lo *= .95; hi *= 1.05; }
+  const l = fs * 2.6, floor = H - fs * 2.5, X = (t) => l + Math.min(1, t / dur) * (W - l - 6), Y = (v) => fs * .5 + (hi - v) / (hi - lo) * (floor - fs * .7);
+  let g = UNDER + (hr ? steps10(lo, hi, floor / (fs * 2)) : L.ticks.filter((v) => v > lo && v < hi)).map((v) =>
+    `<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="0" y="${Y(v) + fs * .35}" font-size="${fs}">${hr ? fmt(v) : L.f(v)}</text>`).join("");
+  let label = -Infinity;
+  pattern.forEach((r, i) => {
+    const a = X(starts[i]), b = X(starts[i] + plannedSeconds(r, L));
+    g += `<rect x="${a + .5}" y="${floor + fs * .3}" width="${Math.max(1, b - a - 1)}" height="${fs * .6}" rx="2" fill="${plannedColor(M, r)}"/>`;
+    if (i && b - a > fs * .6) g += `<line x1="${a}" x2="${a}" y1="0" y2="${floor}" stroke="var(--faint)" stroke-dasharray="3 4" opacity=".7"/>`;
+    if (a - label < fs * 3 || (i && W - a < fs * 4.2)) return;
+    g += `<text x="${a}" y="${H - 2}" text-anchor="${i ? "middle" : "start"}" font-size="${fs}">${clock(starts[i])}</text>`;
+    label = i ? a : a + fs * 1.4;        // the first one stands beside its line
+  });
+  g += `<text x="${W}" y="${H - 2}" text-anchor="end" font-size="${fs}">${clock(dur)}</text>`;
+  curves.forEach((parts, k) => {
+    const last = k === curves.length - 1;
+    for (const part of parts) {
+      const p = part.map(([t, v]) => [X(t), Y(v)]);
+      if (last) g += `<path d="M${p[0][0]} ${floor}${path(p).replace("M", "L")}L${p[p.length - 1][0]} ${floor}Z" fill="url(#under)"/>`;
+      g += `<path d="${path(p)}" fill="none" stroke="var(--ink)" stroke-linejoin="round" stroke-linecap="round" stroke-width="${last ? 3.5 : 2}" opacity="${fade(k, curves.length)}"/>`;
+    }
+    if (last && M.cur && isIn(R, M.cur.step.index)) { const end = parts[parts.length - 1]; g += dot([X(end[end.length - 1][0]), Y(end[end.length - 1][1])]); }
+  });
+  put(svg, g);
 }
 
 /** Every curve starts with its interval. The effort is a solid line; the recovery behind it, if the plan
@@ -643,7 +772,7 @@ function overlay(M, vis, name) {
   if (hr) { lo = Math.floor((lo - 2) / 10) * 10; hi = Math.ceil((hi + 2) / 10) * 10; } else { lo *= .95; hi *= 1.05; }
   const X = (t) => l + Math.min(1, t / dur) * (W - l - 6), Y = (v) => fs * .5 + (hi - v) / (hi - lo) * (H - b - fs * .7), floor = H - b;
   const grid = hr ? steps10(lo, hi, (H - b) / (fs * 2)) : L.ticks.filter((v) => v > lo && v < hi);
-  let g = `<defs><linearGradient id="under" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#f4f2ed" stop-opacity=".16"/><stop offset="1" stop-color="#f4f2ed" stop-opacity=".01"/></linearGradient></defs>`;
+  let g = UNDER;
   g += grid.map((v) => `<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="0" y="${Y(v) + fs * .35}" font-size="${fs}">${val(v)}</text>`).join("");
   const every = [10, 15, 30, 60, 120, 300, 600, 1200].find((s) => dur / s <= (W - l) / (fs * 3.8)) || 3600;
   for (let t = 0; t <= dur; t += every) {
@@ -663,7 +792,6 @@ function overlay(M, vis, name) {
       return v != null && t <= dur ? [[X(t), Y(v)]] : [];
     });
   };
-  const dot = (p) => `<circle cx="${p[0]}" cy="${p[1]}" r="5.5" fill="var(--ink)" stroke="var(--panel)" stroke-width="2"/>`;
   vis.forEach((r, k) => {
     const last = k === vis.length - 1, t0 = r.all[0].active, o = fade(k, vis.length), pts = points(r.a, t0), end = pts[pts.length - 1];
     if (!end) return;
@@ -687,24 +815,42 @@ function steps10(lo, hi, max) {
 
 // ---------------------------------------------------------------- body and technique
 const VITALS = [["dfa", 2, ""], ["smo2", 0, "%"], ["power", 0, "W"], ["speed", 1, "km/h"], ["cadence", 0, ""], ["stride", 2, "m"],
-  ["coreTemp", 1, "°C"], ["glucose", 0, "mg/dL"], ["incline", 1, "%"], ["rmssd", 0, "ms"], ["hsi", 1, ""], ["roomTemp", 1, "°C"]];
+  ["coreTemp", 1, "°C"], ["glucose", 0, "mg/dL"], ["incline", 1, "%"], ["roomTemp", 1, "°C"]];
+
+const latest = (S, k) => S.slice(-10).map((s) => s[k]).filter(isNum).pop();
+/** Where the oxygen in the muscle is heading: a line through the last 30 seconds. 0 falling, 1 steady, 2 rising. */
+function trend(S) {
+  const a = S.slice(-30).filter((s) => isNum(s.smo2)), mx = mean(a, "active"), my = mean(a, "smo2");
+  const spread = a.reduce((t, s) => t + (s.active - mx) ** 2, 0);
+  if (a.length < 15 || !spread) return null;
+  const change = a.reduce((t, s) => t + (s.active - mx) * (s.smo2 - my), 0) / spread * 30;
+  return change >= 3 ? 2 : change <= -3 ? 0 : 1;
+}
+/** The word beside a small value: DFA range, direction of the SmO₂, heat level. Limits and colours as in the app.
+ *  As wide as the longest word it can say: the values beside it stay where they are. */
+function vitalNote(k, S) {
+  const word = (text, all, color) => `<em class="${color ? "chip" : ""}"${color ? ` style="background:${color};color:${darkInk(color) ? "var(--bg)" : "#fff"}"` : ""}>${all.map((y) => `<i>${esc(y)}</i>`).join("")}<b>${esc(text)}</b></em>`;
+  if (k === "dfa") {
+    const v = latest(S, k), i = v >= 1 ? 0 : v >= .75 ? 1 : v >= .5 ? 2 : 3;
+    return isNum(v) ? word(T.dfa[i], T.dfa, `var(--z${[1, 2, 3, 5][i]})`) : "";
+  }
+  if (k === "smo2") {
+    const i = trend(S), text = (j) => `${"↘→↗"[j]} ${T.trend[j]}`;
+    return i == null ? "" : word(text(i), [0, 1, 2].map(text));
+  }
+  const hsi = k === "coreTemp" ? latest(S, "hsi") : null, i = hsi < 1 ? 0 : hsi < 3 ? 1 : hsi < 7 ? 2 : 3;
+  return hsi >= 0 && isNum(hsi) ? word(T.heat(i + 1, fmt(hsi, 1)), [], `var(--z${[2, 3, 4, 5][i]})`) : "";
+}
 
 function vitals(M) {
   const sport = M.m.sport, { S, L, ended } = M;
-  const list = VITALS.filter(([k]) => app.data.stats.metrics[k] && k !== L.key && !(k === "speed" && sport === "run" && L.key === "power" && M.has("stride"))
+  const list = VITALS.filter(([k]) => app.data.stats.metrics[k] && k !== L.key && !(k === "speed" && sport === "run" && M.has("stride"))
     && !(k === "stride" && sport !== "run")).slice(0, 8);
   put(q("#body"), list.map(([k, d, unit]) => {
     const f = k === "stride" ? .01 : 1, peak = k === "coreTemp";
     const name = k === "cadence" && sport === "row" ? T.strokes : T.m[k], u = k === "cadence" ? (sport === "ride" ? "rpm" : "spm") : unit;
-    const recent = S.slice(-10).map((s) => s[k]).filter(isNum), all = ended ? S : S.slice(-600);
-    const v = !ended ? recent[recent.length - 1] : peak ? app.data.stats.metrics[k].max : mean(S, k);
-    const thin = Math.max(1, Math.floor(all.length / 60)), w = all.filter((s, i) => isNum(s[k]) && (all.length - 1 - i) % thin === 0).map((s) => s[k]);
-    let line = "";
-    if (w.length > 1) {
-      const lo = Math.min(...w), hi = Math.max(...w), r = Math.max(hi - lo, Math.abs(hi) * .03) || 1;
-      line = `<path d="${path(w.map((y, i) => [i / (w.length - 1) * 97 + 1, 92 - (y - lo) / r * 84]))}" fill="none" stroke="var(--dim)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`;
-    }
-    return `<div><span>${esc(name)}${!ended ? "" : peak ? " max" : " Ø"}</span><div class="n">${isNum(v) ? fmt(v * f, d) : "–"}<small>${u}</small></div><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${line}</svg></div>`;
+    const v = ended ? (peak ? app.data.stats.metrics[k].max : mean(S, k)) : k === "smo2" ? mean(S.slice(-10), k) : latest(S, k);      // single readings of SmO₂ jump
+    return `<div><span>${esc(name)}${!ended ? "" : peak ? " max" : " Ø"}</span><div class="n">${isNum(v) ? fmt(v * f, d) : "–"}<small>${u}</small></div>${ended ? "" : vitalNote(k, S)}</div>`;
   }).join(""));
   return list.length > 0;
 }
@@ -748,7 +894,7 @@ function landscape(M) {
 
   const lanes = [1], kinds = ["main"], low = H < fs * 13;
   if (M.has("hr") && L.key !== "hr") { lanes.push(low ? .5 : .44); kinds.push("hr"); }
-  if (M.has("dfa") && !low) { lanes.push(.2); kinds.push("dfa"); }
+  if (M.has("smo2") && !low) { lanes.push(.34); kinds.push("smo2"); }
   const sum = lanes.reduce((a, c) => a + c), room = H - b - gap * (lanes.length - 1), tops = [];
   let y = 0;
   for (const k of lanes) { const h = room * k / sum; tops.push([y, h]); y += h + gap; }
@@ -759,7 +905,7 @@ function landscape(M) {
     const c = Math.floor((S[i].active - 1) / per); let j = i;
     while (j < S.length && Math.floor((S[j].active - 1) / per) === c) j++;
     const a = S.slice(i, j), v = M.zoneKey ? mean(S.slice(Math.max(0, i - 8), j + 8), M.zoneKey) : null;   // calmer: no flicker at a bound
-    cols.push({ t: c * per, v: mean(a, L.key) || 0, z: v ? zoneIndex(Z, v) : -1, hr: mean(a, "hr"), dfa: mean(a, "dfa") });
+    cols.push({ t: c * per, v: mean(a, L.key) || 0, z: v ? zoneIndex(Z, v) : -1, hr: mean(a, "hr"), smo2: mean(S.slice(Math.max(0, i - 5), j + 5), "smo2") });      // ten seconds, as the value below
     i = j;
   }
   calm(cols, runs);
@@ -810,12 +956,16 @@ function landscape(M) {
   }
   // targets over what is done, names over everything
   const crest = (a, e) => Math.max(0, ...cols.filter((c) => c.t >= a && c.t < e).map((c) => c.v));
+  let edge = -Infinity;                  // where the last name ends
   const label = (s, a, e, rep) => {
-    const txt = rep ? rep.label : ["recovery", "rest"].includes(kindOf(s)) ? "" : nameOf(s, M);
-    if (!txt || X(e) - X(a) < txt.length * fs * .55) return "";
+    const txt = rep ? rep.label : ["recovery", "rest"].includes(kindOf(s)) ? "" : nameOf(s, M), mid = (X(a) + X(e)) / 2;
+    // A number may stick out over a narrow bar, as long as it touches no other one.
+    const w = txt.length * fs * (rep ? .7 : .55);
+    if (!txt || X(e) - X(a) < w * (rep ? .35 : 1) || mid - w / 2 < edge + 2) return "";
+    edge = mid + w / 2;
     const free = goalAt(s, L) == null && a < n;          // no target: above what was really done
     const yy = Y(Math.min(peak, free ? crest(a, e) : Math.max(h(s, 0), h(s, 1)))) - fs * .45;
-    return `<text x="${(X(a) + X(e)) / 2}" y="${yy}" text-anchor="middle" font-size="${fs * (rep ? 1.2 : 1)}" ${rep ? `style="fill:var(--${rep.cut ? "dim" : "ink"});font-weight:700"` : ""}>${esc(txt)}</text>`;
+    return `<text x="${mid}" y="${yy}" text-anchor="middle" font-size="${fs * (rep ? 1.2 : 1)}" ${rep ? `style="fill:var(--${rep.cut ? "dim" : "ink"});font-weight:700"` : ""}>${esc(txt)}</text>`;
   };
   /** What came out, inside a finished interval that is wide enough. */
   const result = (r, end) => {
@@ -832,7 +982,7 @@ function landscape(M) {
   future.slice(future.length - ahead.length).forEach((f, i) => { g += label(f.s, f.a, f.e, repAhead(M, i)); });
   g += `<line x1="${l}" x2="${W}" y1="${base}" y2="${base}" stroke="var(--faint)"/>`;
 
-  // heart rate and DFA: the same time axis, a scale of their own
+  // heart rate and SmO₂: the same time axis, a scale of their own
   const lane = (i, key, lo, hi, ref, short, text, d) => {
     const [yy, hh] = tops[i], V = (v) => yy + (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo) * hh;
     let o = `<line x1="${l}" x2="${W}" y1="${yy + hh}" y2="${yy + hh}" stroke="var(--line)"/>`;
@@ -859,7 +1009,10 @@ function landscape(M) {
       const v = app.data.stats.metrics.hr, lthr = M.m.profile?.zones?.hr?.[M.m.sport]?.lthr ?? null;
       g += lane(i, "hr", Math.min(90, v.min), Math.max(v.max, lthr || 0, 120) + 4, lthr, T.hrShort, lthr ? `${T.hr}, ${DE ? T.threshold : T.threshold.toLowerCase()} ${fmt(lthr)}` : T.hr, 0);
     }
-    if (kind === "dfa") g += lane(i, "dfa", .3, 1.3, .75, T.m.dfa, `${T.mark} ${fmt(.75, 2)}`, 2);
+    if (kind === "smo2") {               // twenty points at least, so that a calm muscle draws a calm line
+      const v = cols.map((c) => c.smo2).filter(isNum), lo = v.length ? Math.min(...v) : 50, hi = v.length ? Math.max(...v) : 70, half = Math.max(10, (hi - lo) / 2 + 1);
+      g += lane(i, "smo2", (lo + hi) / 2 - half, (lo + hi) / 2 + half, null, T.m.smo2, "", 0);
+    }
   });
 
   const every = ([1, 2, 5, 10, 15, 20, 30, 60].find((m) => m * 60 / total * (W - l) > fs * 5) || 120) * 60;
@@ -880,9 +1033,10 @@ function tip(px) {
   hair.setAttribute("x1", px); hair.setAttribute("x2", px); hair.setAttribute("visibility", "visible");
   const r = M.runs.find((y) => t >= y.start && t < (y.end ?? Infinity)), Z = M.zones[M.zoneKey], lines = [];
   const zone = (k) => Z && k === M.zoneKey && s[k] > 0 ? `, ${esc(T.zone(Z[zoneIndex(Z, s[k])].label))}` : "";
-  lines.push(`<b>${clock(t)}</b> ${r ? esc(nameOf(r.step, M)) : ""}${r?.rep ? ` ${r.rep.label}` : ""}`);
+  lines.push(`<b>${clock(t)}</b> ${r ? esc(`${T.step(r.step.index + 1)}, ${nameOf(r.step, M)}`) : ""}`);
   if (isNum(s[M.L.key])) lines.push(`${M.L.name} ${M.L.f(s[M.L.key])} ${M.L.unit}${zone(M.L.key)}`);
   if (isNum(s.hr) && M.L.key !== "hr") lines.push(`${T.hr} ${fmt(s.hr)}${zone("hr")}`);
+  if (isNum(s.smo2)) lines.push(`${T.m.smo2} ${fmt(s.smo2)} %`);
   if (isNum(s.dfa)) lines.push(`DFA α1 ${fmt(s.dfa, 2)}`);
   put(el, lines.join("<br>"));
   el.style.display = "block"; el.style.top = "8px"; el.style.left = `${Math.min(px + 12, W - el.offsetWidth - 4)}px`;

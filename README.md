@@ -8,7 +8,7 @@ It is a **demo and a starting point**, not a product: sessions live in memory an
 no login. Several apps can be paired, for example two people sharing an iPad, and each gets a page
 of its own.
 
-![The dashboard during the third of five intervals](docs/screenshot.jpg)
+![The dashboard in the third of five rounds](docs/screenshot.jpg)
 
 ## What the viewer shows
 
@@ -16,26 +16,27 @@ The start page lists the **paired users** with their latest session. A name open
 **dashboard** (`/u/<pairingId>`). It is made to be read from across the room and always fits the
 screen completely, without scrolling: TV, laptop, tablet, phone.
 
-- **At the top**, with a workout: how long it still goes, how much of it is done, how many of the
-  intervals, next to the session's time and distance.
+- **At the top**, with a workout: how long it still goes, how much of it is done, which of the
+  steps is on (warm-up and rest count too), next to the session's time and distance.
 - **One sentence** says how it is going: on target or not, heart rate against the last interval,
   how far it fell in the recovery. It follows fixed rules in `dash.js`.
 - **Three numbers**: pace, power or split against the target of the current step (without a
   workout, against the session average) with its zone, heart rate, and what is left of the step.
 - **The session as a landscape**: what is done, coloured by training zone, and the steps still
-  to come, with heart rate and DFA α1 on the same time axis. Point at it for the values. Seconds that
+  to come, with heart rate and SmO₂ (10 s average) on the same time axis. Point at it for the values. Seconds that
   never arrived stay a hatched hole.
-- **The intervals that belong together on top of each other** (a set, a pyramid, all overs of an
-  over/under), heart rate from the start of each, and a table with average, distance to the target
-  and one-minute recovery. An interval that was broken off and started again counts once, one that
-  was done and then repeated has its own row ("3 ↻"), a skipped one stays in the table, faint. Before the first interval: the planned workout. One long block or no
-  workout: kilometres or splits.
-- **Body and technique**, time in zones and totals, as far as the app streams them.
+- **Whole rounds on top of each other**, heart rate, with a band that shows the steps of a round in their
+  zone colours. Rounds are found by length and target, not by the names of the steps. Without rounds: the
+  intervals that ask for the same (a pyramid). Below, the **steps** around the running one with length,
+  target, result and heart rate; one that was broken off and started again counts once, a skipped one stays
+  in the list, faint. One long block or no workout: kilometres or splits.
+- **Body and technique**, time in zones and totals, as far as the app streams them: DFA α1 with its range,
+  SmO₂ with its trend, core temperature with its heat level.
 
 Once a user switches Live on in the app, before Start, their page and the start page say
 *connected — waiting for the session to start* instead of the last session.
 
-Colour always means one thing, the training zone: pace zones for a run, power zones for a ride,
+Colour means the training zone (in the bottom row also the range of a value; the red dot says live): pace zones for a run, power zones for a ride,
 power or split zones for rowing, heart rate zones only when the app sent none of these. A pause, the end and a lost signal (no data for
 15 seconds) are said in words. The page speaks German or English, by the browser's language.
 
